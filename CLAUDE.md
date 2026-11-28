@@ -56,16 +56,20 @@ Cada defesa tem um docstring que diz qual incidente a pediu. Antes de
    codificar feriados da B3, a resposta é: pergunte à fonte.
 5. **A rotina só publica com o pregão encerrado.** O cron pede; `pregao_em_curso`
    é que garante. Vale para qualquer horário de disparo.
-6. **Uma rodada por pregão, na manhã seguinte.** Cron `47 5 * * 2-6` (05:47
-   UTC, terça a sábado — a rodada trata do pregão da véspera). Não acrescente
-   repescagem: já foi feito e desfeito, a segunda rodada multiplicava commit e
-   alarme. A paciência vive dentro da rodada (`ESPERAS_PENDENCIA`), não no cron.
-   **O horário tem um teto que não é estético:** a fila do Actions atrasa de 2 a
-   7 h, então 05:47 + 7 h = 12:47 UTC, treze minutos antes da abertura. Qualquer
-   cron mais tarde arrisca executar com o pregão em curso, e aí `pregao_em_curso`
-   pula o dia inteiro. E um **piso** de 09:47 UTC, num passo do workflow, segura
-   a rodada que chegou cedo — efetivo é cron + fila, e fila não se controla; o
-   que dá para garantir é o mínimo.
+6. **Três tentativas por pregão, não uma.** Crons `23 2`, `41 5` e `17 8`,
+   de terça a sábado, todas tratando do pregão da véspera. **Não tente voltar
+   ao disparo único**: ele foi tentado com piso de horário e caiu em 28/11/2026,
+   quando a fila do Actions atrasou **8 h 48** e a rodada das 05:47 executou às
+   14:35 UTC, dentro do pregão. A premissa de que a fila cabe em 7 h está
+   medida e falsificada — 19 rodadas: mediana 4,85 h, máximo 8,80 h — e
+   `schedule` no GitHub Actions não promete entrega.
+   O que torna três tentativas baratas é `mesmo_conteudo`: a segunda e a
+   terceira não reescrevem, não commitam e não mandam e-mail. **Isso não valia
+   em outubro**, quando as rodadas extras foram removidas — por isso aquela
+   remoção não contradiz esta regra.
+   Não há mais piso de horário. Chegar cedo demais devolve `aguarda` (verde,
+   silencioso) e a tentativa seguinte resolve; um `sleep` de quatro horas num
+   runner resolvia o que o código já resolve, e contra atraso nem servia.
 7. **Alarme só quando há ação possível.** Fonte atrasada numa noite é aviso, não
    falha. Um alarme que toca em dia normal ensina a ignorar o alarme — foi assim
    que 34 rodadas falharam sem que nada estivesse errado.
@@ -181,7 +185,7 @@ mexer no pipeline em Python ler duas páginas que não o ajudam.
 | arquivo | o que faz | quando roda | escreve no repo |
 | --- | --- | --- | --- |
 | `ci.yml` | lint e formatação (informativos) + `pytest` | push em `main` e pull request | não (`contents: read`) |
-| `update-dashboard.yml` | coleta, commit e e-mail | `47 5 * * 2-6` (05:47 UTC, terça a sábado); ou manual | **sim** (`contents: write`) |
+| `update-dashboard.yml` | coleta, commit e e-mail | `23 2`, `41 5` e `17 8`, terça a sábado (UTC); ou manual | **sim** (`contents: write`) |
 
 Os passos de `update-dashboard.yml`, na ordem, com o que liga cada um:
 
@@ -190,14 +194,20 @@ Os passos de `update-dashboard.yml`, na ordem, com o que liga cada um:
 | `checkout` | — |
 | Verifica secrets de e-mail | — (define `steps.mail.outputs.ok`) |
 | `setup-python` | — |
-| **Aguarda o piso de 09:47 UTC** | — (dorme só se começou antes; teto de 3 h) |
-| Atualiza dados | — (define `pulou`; saída 9 vira `pulou=true` e `exit 0`) |
+| Atualiza dados | — (define `pulou`; saída 9 vira `pulou=true` e `exit 0`; saídas 2 e 3 viram aviso verde fora da última tentativa) |
 | Commita se houver mudança | `pulou != 'true'` (define `commitou` e `data_js`) |
 | Extrai resumo para o e-mail | `pulou != 'true' && data_js == 'true'` |
 | Envia e-mail com o dashboard | o anterior **+** `success()` **+** `mail.ok == 'true'` |
 | Notifica falha por e-mail | `failure() && mail.ok == 'true'` |
 
-Três coisas que não se veem lendo o YAML rápido:
+Quatro coisas que não se veem lendo o YAML rápido:
+
+- **Só a última tentativa do dia alarma.** O passo "Atualiza dados" compara
+  `github.event.schedule` com `17 8 * * 2-6` e, fora dela, converte os códigos
+  2 e 3 — os dois que falam da **fonte** — em aviso verde. Disparo manual tem
+  `github.event.schedule` vazio e por isso conta como final. Qualquer outro
+  código diferente de zero derruba o job em qualquer tentativa: esses falam do
+  nosso código, e defeito nosso não melhora esperando.
 
 - **`pulou` desliga commit, resumo e e-mail de uma vez.** É assim que o código 9
   vira job verde e silencioso.

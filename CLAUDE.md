@@ -305,3 +305,12 @@ E antes de propor correção de **frequência**, meça. O histórico de commits 
 do próprio `data.js` — dá para medir a defasagem sem calendário de feriados e
 sem rede. Foi assim que "a fonte parece lenta" virou "21% das rodadas, sempre
 exatamente um pregão".
+
+## Convenções comuns a todos os pipelines
+
+@CONVENCOES-COMUNS.md
+
+Esse arquivo é uma cópia sincronizada de
+https://github.com/jmagomez/convencoes-claude. Não edite a cópia daqui: a
+próxima sincronização a sobrescreve sem avisar. Mude a fonte, e o workflow
+"Sincronizar convenções" traz a mudança de volta.

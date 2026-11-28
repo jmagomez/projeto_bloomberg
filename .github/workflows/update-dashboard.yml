@@ -1,33 +1,53 @@
 name: Atualiza dashboard PETR4
 
-# Uma rodada por pregão, na manhã seguinte. A B3 negocia das 10:00 às 17:00 em
-# Brasília (13:00–20:00 UTC); 05:47 UTC de terça a sábado = 02:47 em Brasília,
-# com o pregão da véspera encerrado há horas e a abertura seguinte ainda longe.
-# Terça a sábado, e não segunda a sexta, porque a rodada trata do pregão do dia
-# anterior: a de sábado cobre a sexta, e não há rodada de segunda porque não há
-# pregão de domingo.
+# Três tentativas por pregão, todas idempotentes. Só a última alarma.
 #
-# **Por que de manhã, e não às 18:47 como antes.** Medido sobre 58 rodadas entre
-# 15/09 e 27/11: 21% publicaram um pregão atrás, sempre exatamente um, porque o
-# Yahoo anuncia o pregão em `regularMarketTime` horas antes de servir a barra
-# diária. Em 27/11 a barra de 26/11 ainda não existia às 00:55 de Brasília e já
-# existia às 14:30. Rodar de manhã dá à fonte a noite inteira para consolidar.
+# **Por que três, e não uma.** O desenho anterior apostava num disparo único e
+# num piso de horário, sobre uma premissa medida: a fila do GitHub Actions
+# atrasa de 2 a 7 h. Em 28/11/2026 ela atrasou **8 h 48** — a rodada disparada
+# às 05:47 UTC executou às 14:35 UTC, 1 h 35 depois da abertura da B3. Sobre as
+# 19 rodadas anteriores: mediana 4,85 h, mínimo 2,97 h, máximo 8,80 h. Não há
+# cron que garanta janela com uma cauda dessas, e `schedule` no GitHub Actions
+# não tem compromisso de entrega: pode atrasar horas e pode não disparar.
 #
-# **O minuto fora de :00 e :30** é de propósito: são os mais disputados na fila
-# do GitHub Actions. E a fila aqui atrasa de 2 a 7 horas, o que define o
-# horário: com 05:47, mesmo o pior atraso (12:47 UTC) ainda cai antes da
-# abertura (13:00 UTC). Qualquer cron mais tarde arriscaria executar com o
-# pregão em curso — e aí a trava `pregao_em_curso` pularia o dia inteiro.
+# A saída não é ajustar o horário mais uma vez; é parar de depender de um
+# disparo único. Três tentativas cobrem a manhã inteira, e **a rotina é
+# idempotente** desde `mesmo_conteudo`: a tentativa que chega depois de o
+# pregão já estar publicado compara o payload ignorando `updated`/`updated_utc`,
+# não reescreve nada, não commita e não manda e-mail. Foi essa propriedade que
+# tornou o esquema possível — quando as rodadas extras foram removidas, em
+# outubro, ela ainda não existia, e cada rodada rendia um commit cujo único
+# conteúdo era a hora em que ela rodou.
 #
-# Havia três horários: 21:47, uma repescagem às 23:47 e uma rede de sábado. Os
-# dois extras saíram junto com a correção que os tornou desnecessários: a
-# rotina virou idempotente (`mesmo_conteudo`) e parou de chamar de falha o
-# cache velho da fonte quando o dashboard já estava em dia (`situacao_da_coleta`).
-# Antes disso, cada rodada extra rendia um commit cujo único conteúdo era a
-# hora em que ela rodou, e um alarme por dia.
+# **Por que não há mais piso de horário.** O piso existia para a rodada não
+# pegar a fonte incompleta. Isso hoje é tratado onde deve ser: fonte sem o
+# pregão devolve `aguarda` (verde, silencioso) e a tentativa seguinte resolve;
+# e, quando a fonte anuncia e não serve a barra, `recompoe_barra_ausente`
+# remonta o dia. Um `sleep` de quatro horas num runner para resolver o que o
+# código já resolve é desperdício — e contra atraso ele nem servia, porque piso
+# só segura quem chega cedo.
+#
+# **Os três horários.** 02:23, 05:41 e 08:17 UTC, de terça a sábado: a rodada
+# trata do pregão da véspera, e a de sábado cobre a sexta. Com a cauda de fila
+# medida, as janelas de execução se sobrepõem e cobrem de 02:23 a 17:17 UTC.
+# Quem cai dentro do pregão (13:00–20:00 UTC) é barrado por `pregao_em_curso` e
+# sai verde sem escrever nada; quem cai cedo demais sai `aguarda`. Basta uma
+# das três acertar, e as outras duas custam menos de um minuto de runner cada.
+#
+# **Só a última alarma.** Fonte atrasada nas duas primeiras tentativas é fato
+# normal do dia; virar o job vermelho três vezes seria ensinar a ignorar o
+# alarme, que é exatamente o defeito que as rodadas #111 e #113 expuseram. O
+# passo "Atualiza dados" converte o código 2 em aviso verde quando não é a
+# última tentativa, e o e-mail de falha só sai na de 08:17 ou num disparo
+# manual.
+#
+# Minutos fora de :00 e :30, e diferentes entre si, porque esses são os
+# horários mais disputados na fila.
 on:
   schedule:
-    - cron: "47 5 * * 2-6"
+    - cron: "23 2 * * 2-6"
+    - cron: "41 5 * * 2-6"
+    - cron: "17 8 * * 2-6"
   workflow_dispatch:
     inputs:
       forcar:
@@ -69,41 +89,6 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      # Piso de horário, não horário fixo: o efetivo é cron + fila, e a fila não
-      # é nossa. Com a fila variando de 2 a 7 h, uma rodada disparada às 05:47
-      # começa entre 05:47 e 12:47 UTC. Este passo segura a que chegou cedo até
-      # 09:47 UTC, para que a fonte tenha sempre pelo menos essas horas a mais
-      # para consolidar o pregão. Quem já começou depois das 09:47 não espera
-      # nada.
-      #
-      # **O teto precisa ser maior que a distância entre o cron e o piso.** A
-      # primeira versão deste passo usava 3 h e tinha um defeito silencioso:
-      # entre 05:47 e 09:47 vão 4 h, então a rodada que começava no horário —
-      # justamente a que o piso existe para segurar — caía no `else` e corria
-      # às 05:50 UTC, 02:50 em Brasília, que é o horário em que a fonte ainda
-      # está incompleta em 21% das vezes. O piso só funcionava para quem já
-      # tinha esperado 2 h na fila. E o log dizia "o piso já passou", que era
-      # falso. Teto de 4 h05 cobre a janela inteira com folga; acima disso é
-      # disparo manual fora de hora, que avisa e segue sem dormir.
-      #
-      # 09:47 está longe o bastante da abertura (13:00 UTC) para que a espera
-      # jamais empurre a rodada para dentro do pregão.
-      - name: Aguarda o piso de 09:47 UTC
-        env:
-          TETO_DE_ESPERA: "14700"
-        run: |
-          alvo=$(date -u -d '09:47 today' +%s)
-          agora=$(date -u +%s)
-          espera=$(( alvo - agora ))
-          if [ "$espera" -le 0 ]; then
-            echo "Começou às $(date -u +%H:%M) UTC, depois do piso de 09:47 — segue direto."
-          elif [ "$espera" -gt "$TETO_DE_ESPERA" ]; then
-            echo "::warning::Começou às $(date -u +%H:%M) UTC, ${espera}s antes do piso de 09:47 — acima do teto de ${TETO_DE_ESPERA}s. Seguindo sem esperar; a fonte pode estar incompleta."
-          else
-            echo "::notice::Começou às $(date -u +%H:%M) UTC; aguardando ${espera}s até o piso de 09:47 UTC."
-            sleep "$espera"
-          fi
-
       # A rotina do dashboard depende apenas de `requests`. O pipeline ETL da
       # Alpha Vantage (pandas, dotenv) não roda aqui.
       #
@@ -116,17 +101,38 @@ jobs:
         id: dados
         env:
           FORCAR_PREGAO_ABERTO: ${{ inputs.forcar && '1' || '' }}
+          # Vazio num disparo manual, que por isso conta como tentativa final.
+          CRON_DESTA_RODADA: ${{ github.event.schedule }}
+          CRON_FINAL: "17 8 * * 2-6"
         run: |
           pip install -r requirements-dashboard.txt
           set +e
           python scripts/update_dashboard.py
           codigo=$?
           set -e
+
           if [ "$codigo" -eq 9 ]; then
             echo "pulou=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Pregão em curso — rodada encerrada sem publicar nada."
             exit 0
           fi
+
+          # Dois códigos falam da **fonte**, não do código: 2 (dashboard parado
+          # atrás da fonte) e 3 (fonte indisponível). Nas duas primeiras
+          # tentativas do dia os dois ainda podem se resolver sozinhos, e
+          # derrubar o job três vezes pelo mesmo fato é a receita de alarme
+          # ignorado — foi o defeito que as rodadas #111 e #113 expuseram. Só a
+          # última tentativa, e qualquer disparo manual, escalam para falha.
+          #
+          # Qualquer outro código diferente de zero continua derrubando o job
+          # em qualquer tentativa: esses falam do nosso código, e um defeito
+          # nosso não melhora esperando.
+          if { [ "$codigo" -eq 2 ] || [ "$codigo" -eq 3 ]; } \
+             && [ -n "$CRON_DESTA_RODADA" ] && [ "$CRON_DESTA_RODADA" != "$CRON_FINAL" ]; then
+            echo "::warning::Problema na fonte (código $codigo) na tentativa de $CRON_DESTA_RODADA, que não é a última do dia. Seguindo sem alarme."
+            exit 0
+          fi
+
           exit "$codigo"
 
       # Dois outputs, porque são duas perguntas diferentes. "commitou" diz se

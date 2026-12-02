@@ -1,5 +1,37 @@
 [
  {
+  "d": "2026-12-01",
+  "hora": "13:25",
+  "titulo": "Market Chatter: Petrobras to Review Investment Plan Amid Market Volatility",
+  "veiculo": "MT Newswires",
+  "link": "https://finance.yahoo.com/markets/stocks/articles/market-chatter-petrobras-review-investment-162538500.html",
+  "ts": 1796142338
+ },
+ {
+  "d": "2026-12-01",
+  "hora": "11:16",
+  "titulo": "Petrobras Eyes Logistics Expansion to Tap Brazil's Fuel Demand",
+  "veiculo": "Zacks",
+  "link": "https://finance.yahoo.com/energy/articles/petrobras-eyes-logistics-expansion-tap-141600884.html",
+  "ts": 1796134560
+ },
+ {
+  "d": "2026-11-30",
+  "hora": "09:31",
+  "titulo": "JPMorgan Downgrades Petroleo Brasileiro to Neutral From Overweight, Price Target is $17",
+  "veiculo": "MT Newswires",
+  "link": "https://finance.yahoo.com/markets/stocks/articles/jpmorgan-downgrades-petroleo-brasileiro-neutral-123131208.html",
+  "ts": 1796041891
+ },
+ {
+  "d": "2026-11-30",
+  "hora": "08:07",
+  "titulo": "Petrobras Stock And Oil Supply Signals That Could Shift Integrated Energy Shares",
+  "veiculo": "Simply Wall St.",
+  "link": "https://finance.yahoo.com/energy/articles/petrobras-stock-oil-supply-signals-110728531.html",
+  "ts": 1796036848
+ },
+ {
   "d": "2026-11-26",
   "hora": "10:50",
   "titulo": "Ultrapar Outperforms Petrobras YTD: Why PBR Still Has the Edge",

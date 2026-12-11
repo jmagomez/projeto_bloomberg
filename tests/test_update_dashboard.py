@@ -828,3 +828,124 @@ def test_o_escape_explicito_tambem_vale_para_a_consolidacao(monkeypatch, tmp_pat
 
     assert ud.main() == 0
     assert "pode não estar consolidado" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# Painel auxiliar rarefeito — o incidente de 25/10/2026.
+#
+# Até 24/10 a série do Brent em reais cobria 98,6% dos pontos publicados; em
+# 25/10 caiu para 43,1% e ficou lá: 25 de 25 publicações seguintes saíram
+# assim. Nenhuma trava viu problema, porque nenhum valor ficou *impossível* —
+# só faltavam pontos. Medido em 11/12/2026, a causa não era a fonte servir pela
+# metade: `BRL=X` devolvia 4.409 fechamentos válidos de 4.420 pontos. O que
+# falha é o alinhamento — a interseção de Brent, câmbio e pregões da B3 cobre
+# 84,3% dos dias, e `amostra_semanal` lê justamente a última data da semana,
+# onde o buraco cai com mais frequência. Daí 35,9% publicado sobre 84,3% real.
+# ---------------------------------------------------------------------------
+
+
+def _semanas_de_pregoes(n_semanas=6):
+    """Datas de pregão de segunda a sexta, por n semanas."""
+    from datetime import date, timedelta
+
+    d = date(2026, 1, 5)  # uma segunda-feira
+    datas = []
+    for _ in range(n_semanas):
+        for k in range(5):
+            datas.append((d + timedelta(days=k)).isoformat())
+        d += timedelta(days=7)
+    return datas
+
+
+def test_sexta_sem_cotacao_nao_esvazia_a_serie_semanal():
+    """A forma exata do defeito: o buraco caía no ponto amostrado."""
+    datas = _semanas_de_pregoes()
+    # série auxiliar presente em todo dia menos nas sextas
+    serie = {d: 80.0 for i, d in enumerate(datas) if (i % 5) != 4}
+
+    indice = ud.an.indice_base_100(serie, datas)
+    _, (amostrada,) = ud.amostra_semanal(datas, indice)
+
+    assert len(amostrada) == 6
+    assert amostrada.count(None) == 0, "a semana inteira sumia por causa da sexta"
+
+
+def test_cobertura_mede_a_origem_e_nao_o_desenho():
+    """O número publicado tem de ser o da fonte, antes de qualquer repetição."""
+    datas = _semanas_de_pregoes()
+    serie = {d: 80.0 for i, d in enumerate(datas) if (i % 5) != 4}
+    assert ud.cobertura_nas_datas(serie, datas) == 0.8  # 4 de cada 5 dias
+    # e o desenho, com a repetição, não tem buraco nenhum
+    assert ud.an.indice_base_100(serie, datas).count(None) == 0
+
+
+def test_cobertura_de_serie_vazia_e_zero():
+    assert ud.cobertura_nas_datas({}, ["2026-01-05"]) == 0.0
+    assert ud.cobertura_nas_datas({"2026-01-05": 1.0}, []) == 0.0
+
+
+def _payload_com_cobertura(**cobs):
+    return {
+        "stats": {"cobertura_auxiliar": dict(cobs)},
+        "BRENT": {"d": [], "b": []},
+        "PARES": {"d": [], "adr": [], "onpn": []},
+    }
+
+
+def test_serie_que_rarefaz_suprime_o_painel_e_avisa_sem_falhar():
+    anterior = _payload_com_cobertura(brent_brl=0.986)
+    novo = _payload_com_cobertura(brent_brl=0.431)
+
+    avisos = ud.suprime_paineis_rarefeitos(novo, anterior)
+
+    assert "BRENT" not in novo, "painel pela metade não vai ao ar"
+    assert "PARES" in novo, "o que não rarefez continua publicado"
+    assert len(avisos) == 1
+    assert avisos[0].startswith("::warning::")
+    assert "98.6%" in avisos[0] and "43.1%" in avisos[0]
+    assert "não falha" in avisos[0]
+
+
+def test_queda_pequena_nao_suprime_nada():
+    """Buraco novo aparece aos poucos; isso é pregão sem negócio, não defeito."""
+    novo = _payload_com_cobertura(brent_brl=0.95)
+    assert ud.suprime_paineis_rarefeitos(novo, _payload_com_cobertura(brent_brl=0.99)) == []
+    assert "BRENT" in novo
+
+
+def test_serie_que_melhora_passa():
+    """É assim que o dashboard se recupera sozinho de uma publicação ruim."""
+    novo = _payload_com_cobertura(brent_brl=0.986)
+    assert ud.suprime_paineis_rarefeitos(novo, _payload_com_cobertura(brent_brl=0.431)) == []
+    assert "BRENT" in novo
+
+
+def test_sem_cobertura_anterior_apenas_estabelece_a_linha_de_base():
+    novo = _payload_com_cobertura(brent_brl=0.4)
+    assert ud.suprime_paineis_rarefeitos(novo, {"stats": {}}) == []
+    assert ud.suprime_paineis_rarefeitos(novo, None) == []
+    assert "BRENT" in novo
+
+
+def test_supressao_de_painel_ausente_nao_quebra():
+    novo = {"stats": {"cobertura_auxiliar": {"brent_brl": 0.1}}}  # sem o bloco BRENT
+    avisos = ud.suprime_paineis_rarefeitos(novo, _payload_com_cobertura(brent_brl=0.9))
+    assert len(avisos) == 1
+    assert "O painel BRENT sai" not in avisos[0]
+
+
+def test_cobertura_auxiliar_entra_no_payload():
+    linhas = [dict(p) for p in SERIE]
+    datas = [linha["d"] for linha in linhas]
+    brent = {d: 80.0 for d in datas}
+    cambio = {d: 5.0 for d in datas[:-2]}  # câmbio falta nos dois últimos dias
+    _, resumo = ud.blocos_analiticos(linhas, {}, {"brent": brent, "cambio": cambio})
+    assert resumo["cobertura_auxiliar"]["brent_brl"] == 0.8  # 8 de 10 pregões
+
+
+def test_supressao_conta_como_mudanca_de_conteudo():
+    """Suprimir o painel precisa gerar publicação, senão ele fica no ar."""
+    a = ud.monta_payload([dict(p) for p in SERIE], {})
+    b = ud.monta_payload([dict(p) for p in SERIE], {})
+    b.pop("TR")
+    assert not ud.mesmo_conteudo(b, a)

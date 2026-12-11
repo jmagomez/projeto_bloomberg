@@ -234,6 +234,61 @@ intervalo. Antes de acrescentar fornecedor, esgote o que o atual já entrega. A
 porta para a COTAHIST fica aberta se um dia o problema deixar de ser um campo e
 passar a ser a fonte inteira.
 
+### O painel que passou sete semanas pela metade
+
+Este é o incidente mais incômodo do projeto, porque não houve erro de número:
+houve um painel errado que ninguém viu.
+
+Em 24/10/2026 a série do Brent em reais cobria **98,6%** dos pontos
+publicados. Em 25/10 caiu para **43,1%**, e ficou lá: **25 de 25 publicações
+seguintes** saíram assim. Nenhuma trava reclamou, e com razão — nenhum valor
+ficou impossível. Só faltavam pontos, e falta de ponto não era medida em
+lugar nenhum.
+
+**A causa não era a fonte.** Medido na API em 11/12/2026, `BRL=X` devolvia
+4.409 fechamentos válidos em 4.420 pontos, e `BZ=F`, 4.231 em 4.268. A fonte
+estava íntegra. O defeito era de alinhamento, e em dois degraus:
+
+| | |
+| --- | --- |
+| Brent ∩ câmbio ∩ pregões da B3 | **84,3%** dos pregões |
+| …nas datas de **fim de semana de pregão** | **35,9%** |
+
+A série em reais só existe onde Brent e câmbio têm cotação no mesmo dia
+(`serie_em_reais` cruza as duas, de propósito: converter o Brent de ontem pelo
+câmbio de hoje produziria um movimento que não aconteceu). Esse conjunto não é
+o dos pregões da B3 — e os carimbos de hora do Yahoo para câmbio e futuro, que
+ora vêm às 00:00 ora às 23:00, jogam parte das barras para o dia anterior.
+
+O segundo degrau é o que transforma 84% em 36%: `amostra_semanal` lê
+**exatamente a última data da semana**, e é justamente aí que o buraco cai com
+mais frequência. Um dado presente em 5 de cada 6 dias virava um ponto
+publicado a cada 3 semanas.
+
+**O conserto.** `indice_base_100` passou a repetir o último valor conhecido nas
+datas sem cotação, como `alinha_referencia` já fazia para o Ibovespa desde
+sempre. Nunca interpola, e nunca inventa nada antes do primeiro dado. Isso é
+preenchimento para **desenhar linha**, e continua proibido na estatística:
+`corr` e `beta` saem de `pares_de_retornos`, que só usa as datas em que as duas
+séries negociaram.
+
+**E uma medida, para a próxima não demorar sete semanas.**
+`stats.cobertura_auxiliar` publica quanto cada série auxiliar de fato cobre,
+medido antes de qualquer repetição. `suprime_paineis_rarefeitos` compara com o
+publicado e, numa queda acima de 10 pontos, tira o painel do payload e emite
+`::warning::` — **sem falhar**. Painel que some é honesto de um jeito que
+painel pela metade não é, e alarme que toca sete semanas seguidas sobre algo
+que não se pode consertar daqui é alarme que se aprende a ignorar.
+
+Uma ressalva sobre o que **não** se afirma aqui. No mesmo período o beta ao
+Brent exibido no topo caiu de 0,352 para 0,125, e a correlação de 0,441 para
+0,166. É tentador atribuir isso à rarefação, e pode ser — `estatisticas_moveis`
+usa janela de 60 **pares**, então com datas faltando ela ainda tem 60 pares,
+só que de retornos de vários dias em vez de diários, o que muda o que o número
+mede. Mas mercado também muda, e daqui não dá para separar as duas coisas. O
+que está medido é a cobertura; o beta fica registrado como coincidente, não
+como explicado.
+
 ### Duas travas, não uma
 
 A rotina só escreve quando **as duas** deixam, e elas respondem perguntas
@@ -453,12 +508,14 @@ manchete nova para um pregão fora da janela publicada versiona o
 
 ```bash
 pip install -r requirements-dev.txt
-pytest        # 198 testes, nenhum acessa a rede
+pytest        # 212 testes, nenhum acessa a rede
 ruff check .
 ```
 
 Dez deles cobrem as duas travas de publicação, incluindo os dois incidentes de
-fechamento não consolidado (25/09 e 10/12 de 2026) como regressão.
+fechamento não consolidado (25/09 e 10/12 de 2026) como regressão. Outros
+quatorze cobrem o painel rarefeito de 25/10 — a repetição no desenho, a
+medida de cobertura da origem e a supressão que avisa sem falhar.
 
 ## Estrutura do `data.js`
 
@@ -473,6 +530,7 @@ window.PETR4 = {
            // procedência do dado
            pending_session,   // pregão que a fonte deve, ou null
            close_source,      // "chart" (barra) ou "meta" (regularMarketPrice)
+           cobertura_auxiliar, // quanto cada série auxiliar de fato cobre
            ... },
   D:   { d, o, h, l, c, v, e },   // últimos ~520 pregões (candles diários)
   W:   { d, o, h, l, c, v, e },   // séries semanais desde 2010

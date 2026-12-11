@@ -149,17 +149,40 @@ def serie_em_reais(em_dolar: dict[str, float], cambio: dict[str, float]) -> dict
 
 
 def indice_base_100(serie: dict[str, float], datas: list[str]) -> list[float | None]:
-    """Reindexa uma série para 100 no primeiro ponto disponível da janela."""
+    """Reindexa uma série para 100 no primeiro ponto disponível da janela.
+
+    Em data sem cotação, **repete o último valor conhecido** — como
+    ``alinha_referencia`` já fazia para o Ibovespa. Nunca interpola, e nunca
+    inventa nada antes do primeiro dado: ali o valor fica ``None`` e o gráfico
+    não desenha.
+
+    Isto é preenchimento para **desenhar linha**, e por isso vale aqui e não
+    nas estatísticas. Correlação e beta continuam saindo de
+    ``pares_de_retornos``, que só usa as datas em que as duas séries de fato
+    negociaram: repetir um valor ali criaria retorno zero num dia em que o
+    ativo andou, e retorno zero artificial derruba correlação e beta.
+
+    **Por que isto passou a importar.** A série em reais só existe nas datas em
+    que Brent e câmbio têm cotação (``serie_em_reais`` cruza as duas), e esse
+    conjunto não é o das datas da B3 — medido em 11/12/2026, a interseção cobre
+    84,3% dos pregões. Sem repetição, cada data de fora virava buraco; e como
+    ``amostra_semanal`` lê exatamente a última data da semana, o buraco caía
+    desproporcionalmente no ponto amostrado. O resultado publicado era 35,9% de
+    preenchimento numa série cujo dado diário existe em 84,3% dos dias.
+    """
     base = None
+    ultimo: float | None = None
     saida: list[float | None] = []
     for d in datas:
         valor = serie.get(d)
-        if valor is None or valor <= 0:
-            saida.append(None)
+        if valor is not None and valor > 0:
+            if base is None:
+                base = valor
+            ultimo = valor
+        if ultimo is None or base is None:
+            saida.append(None)  # antes do primeiro dado: nada a repetir
             continue
-        if base is None:
-            base = valor
-        saida.append(round(valor / base * 100, 2))
+        saida.append(round(ultimo / base * 100, 2))
     return saida
 
 

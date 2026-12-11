@@ -20,6 +20,7 @@ Cada defesa tem um docstring que diz qual incidente a pediu. Antes de
 | 2026-08-31 | `open/high/low/volume` iguais a `0`, virando "mínima histórica R$ 0,00" | `preco_possivel` + `confere_precos_possiveis` |
 | 15/09 a 27/11 | pregão anunciado em `regularMarketTime` e barra diária omitida, em 21% das rodadas | `recompoe_barra_ausente` + rodada de manhã |
 | 2026-11-26 | (nossa, não da fonte) e-mail anunciando fechamento de dois dias antes | assunto montado em `emit_summary.py` |
+| 25/10 a 11/12 | (nossa) painel do Brent publicado com 36% dos pontos por 7 semanas, sem ninguém ver | repetição em `indice_base_100` + `cobertura_auxiliar` no payload + `suprime_paineis_rarefeitos` |
 
 ## Mapa do código
 
@@ -188,9 +189,22 @@ Dois detalhes que custaram leitura de código para descobrir e que o JSON de um
 dia qualquer não revela:
 
 - **`null` numa série derivada não é zero**, é "ainda não dá para calcular"
-  (`RISCO.v252` nos primeiros 251 pregões, `BRENT.b` antes do histórico do
-  contrato). Em 882 pontos, `BRENT.b` tem 567 nulos. Quem plotar isso como 0
-  inventa número, o que a regra 1 proíbe — do outro lado da fronteira também.
+  (`RISCO.v252` nos primeiros 251 pregões, `BRENT.b` antes do primeiro dado).
+  Quem plotar isso como 0 inventa número, o que a regra 1 proíbe — do outro
+  lado da fronteira também.
+  Desde 11/12/2026 `BRENT.b` tem muito menos nulos do que tinha: a série
+  **repete o último valor conhecido** nas datas em que Brent e câmbio não
+  cotaram, como `REF` sempre fez. Antes disso ela publicava 36% dos pontos
+  sobre um dado que existia em 84% dos pregões (ver a linha de 25/10 na tabela
+  de incidentes). Repetição é para desenhar linha; `corr` e `beta`, no mesmo
+  bloco, continuam vindo só das datas em que as duas séries negociaram.
+- **`stats.cobertura_auxiliar`** (opcional, novo em 11/12/2026) diz quanto de
+  cada série auxiliar a fonte de fato entregou, medido contra os pregões da
+  PETR4 e **antes** da repetição de desenho: `{"brent_brl": 0.843, "adr": ...,
+  "on": ..., "ref": ...}`. É o número cuja ausência deixou uma degradação
+  passar sete semanas. `suprime_paineis_rarefeitos` compara com o publicado e,
+  se cair mais de 10 pontos, tira o painel do payload e **avisa sem falhar** —
+  regra 7: não há ação daqui que conserte uma fonte incompleta.
 - **`SESSAO.atr_fatores`, `ref_nome` e `commodity_nome` entram ou faltam
   juntos.** Saem do mesmo `if`. Checar um e assumir os outros dois é bug.
 

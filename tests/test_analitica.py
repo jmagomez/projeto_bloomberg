@@ -463,3 +463,47 @@ def test_serie_de_atribuicao_sem_historico_suficiente_volta_vazia():
 def test_serie_de_atribuicao_respeita_o_limite_pedido():
     ativo, indice, comm = _series_para_atribuicao(n=300)
     assert len(an.atribuicao_serie(ativo, indice, comm, janela=120, quantos=5)) == 5
+
+
+# ---------------------------------------------------------------------------
+# Painel auxiliar rarefeito (incidente de 25/10/2026): a série em reais só
+# existe nas datas em que Brent e câmbio têm cotação, e esse conjunto não é o
+# dos pregões da B3. Sem repetir o último valor, cada data de fora virava
+# buraco no gráfico.
+# ---------------------------------------------------------------------------
+
+
+def test_indice_base_100_repete_o_ultimo_valor_em_data_sem_cotacao():
+    # nome diferente de `serie`, que neste arquivo é o helper que monta datas
+    cotacoes = {"2026-01-05": 10.0, "2026-01-07": 12.0}
+    datas = ["2026-01-05", "2026-01-06", "2026-01-07"]
+    # 06/01 não tem cotação: repete o 10,0 de 05/01, não interpola para 11,0.
+    assert an.indice_base_100(cotacoes, datas) == [100.0, 100.0, 120.0]
+
+
+def test_indice_base_100_nao_inventa_nada_antes_do_primeiro_dado():
+    cotacoes = {"2026-01-07": 12.0}
+    datas = ["2026-01-05", "2026-01-06", "2026-01-07"]
+    assert an.indice_base_100(cotacoes, datas) == [None, None, 100.0]
+
+
+def test_indice_base_100_sobrevive_a_serie_vazia():
+    assert an.indice_base_100({}, ["2026-01-05", "2026-01-06"]) == [None, None]
+
+
+def test_repeticao_no_grafico_nao_contamina_a_estatistica():
+    """A repetição vale para desenhar linha, nunca para alimentar beta.
+
+    `pares_de_retornos` continua usando só as datas em que as duas séries
+    negociaram — repetir ali criaria retorno zero num dia em que o ativo andou.
+    """
+    datas = ["2026-01-05", "2026-01-06", "2026-01-07"]
+    ativo = {d: 10.0 + i for i, d in enumerate(datas)}
+    fator = {"2026-01-05": 50.0, "2026-01-07": 55.0}  # sem 06/01
+
+    # no gráfico, três pontos (o do meio repetido)
+    assert an.indice_base_100(fator, datas).count(None) == 0
+
+    # na estatística, só as duas datas comuns — e com uma só, nenhum retorno
+    d_pares, ra, rf = an.pares_de_retornos(ativo, fator)
+    assert "2026-01-06" not in d_pares

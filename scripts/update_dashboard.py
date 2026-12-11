@@ -457,6 +457,71 @@ def confere_precos_possiveis(payload: dict) -> None:
                     )
 
 
+# Painéis que dependem de um símbolo externo, e a série de origem de cada um.
+# O terceiro campo diz se o painel pode ser suprimido quando a série rarefaz:
+# `REF` fica de fora porque o dashboard já trata a sua ausência há muito tempo,
+# e porque o Ibovespa nunca foi a série que falhou.
+PAINEIS_AUXILIARES = (
+    ("BRENT", "brent_brl", True),
+    ("PARES", "adr", True),
+    ("PARES", "on", True),
+)
+
+# Quanto de preenchimento uma série auxiliar pode perder de uma publicação para
+# a outra. Buraco novo aparece aos poucos — um pregão sem negócio do outro lado.
+# Perder uma fatia grande de uma vez é a fonte mudando de comportamento.
+QUEDA_MAXIMA_DE_COBERTURA = 0.10
+
+
+def cobertura_nas_datas(serie: dict[str, float], datas: list[str]) -> float:
+    """Fração das datas do dashboard em que a série auxiliar tem cotação."""
+    if not datas:
+        return 0.0
+    return round(sum(1 for d in datas if serie.get(d) is not None) / len(datas), 4)
+
+
+def suprime_paineis_rarefeitos(novo: dict, anterior: dict | None) -> list[str]:
+    """Tira do payload o painel cuja série de origem rarefez, e avisa.
+
+    **Não falha, por desenho.** A versão anterior desta checagem devolvia o
+    código 2 — job vermelho e e-mail de erro. Aplicada ao caso real, ela teria
+    alarmado todo dia por sete semanas, porque a degradação de 25/10/2026 durou
+    isso: nenhuma ação daqui a resolvia. É exatamente o que a regra 7 proíbe, e
+    o mesmo defeito que as rodadas #111 e #113 expuseram. Alarme sem ação
+    possível é alarme que se aprende a ignorar.
+
+    O desfecho é publicar o resto e **sumir com o painel afetado**. Painel que
+    some é honesto de um jeito que painel pela metade não é: a ausência se vê,
+    o buraco não — e o dashboard já trata bloco ausente como caso normal.
+
+    A comparação é contra o publicado e **só para baixo**. Série que melhora
+    passa, que é como o dashboard se recupera sozinho de uma publicação ruim.
+    Sem cobertura anterior registrada não há o que comparar, e a primeira
+    rodada depois desta mudança apenas estabelece a linha de base.
+    """
+    avisos: list[str] = []
+    if not anterior:
+        return avisos
+    antes = (anterior.get("stats") or {}).get("cobertura_auxiliar") or {}
+    agora = (novo.get("stats") or {}).get("cobertura_auxiliar") or {}
+
+    for bloco, chave, pode_sumir in PAINEIS_AUXILIARES:
+        a, b = antes.get(chave), agora.get(chave)
+        if a is None or b is None or b >= a - QUEDA_MAXIMA_DE_COBERTURA:
+            continue
+        sumiu = ""
+        if pode_sumir and bloco in novo:
+            novo.pop(bloco)
+            sumiu = f" O painel {bloco} sai desta publicação."
+        avisos.append(
+            f"::warning::A série '{chave}' rarefez: a fonte cobria {a:.1%} dos pregões "
+            f"na última publicação e cobre {b:.1%} agora.{sumiu} O resto do dashboard "
+            "foi publicado normalmente; a rodada não falha porque não há ação daqui "
+            "que resolva uma fonte incompleta."
+        )
+    return avisos
+
+
 def mesmo_conteudo(novo: dict, anterior: dict | None) -> bool:
     """Os dois payloads dizem a mesma coisa sobre o mercado?
 
@@ -723,6 +788,21 @@ def blocos_analiticos(
                 1 for s in sessoes if s["z"] is not None and abs(s["z"]) >= 2
             )
 
+    # Quanto de cada série auxiliar a fonte de fato entregou, medido contra os
+    # pregões da PETR4 e **antes** de qualquer repetição de desenho. É o número
+    # que faltava: a degradação de 25/10/2026 passou sete semanas sem ser vista
+    # porque nada no payload dizia quanto do painel era dado e quanto era vazio.
+    resumo["cobertura_auxiliar"] = {
+        chave: cobertura_nas_datas(serie, datas_diarias)
+        for chave, serie in (
+            ("brent_brl", brent_brl),
+            ("adr", aux.get("adr") or {}),
+            ("on", aux.get("on") or {}),
+            ("ref", referencia),
+        )
+        if serie
+    }
+
     resumo.update(an.posicao_na_faixa(linhas))
     return blocos, resumo
 
@@ -917,6 +997,12 @@ def main() -> int:
     except DadosDesatualizadosError as exc:
         print(f"[update] ERRO: {exc}", file=sys.stderr)
         return 2
+
+    # Painel auxiliar rarefeito é aviso, não falha — e sai do payload antes da
+    # comparação de conteúdo, para que suprimi-lo conte como mudança e o
+    # dashboard deixe de exibir o painel na mesma rodada.
+    for aviso in suprime_paineis_rarefeitos(payload, anterior):
+        print(aviso)
 
     # Idempotência: se o payload novo diz exatamente o mesmo que o publicado,
     # reescrever o arquivo só trocaria o carimbo de hora — e isso viraria um

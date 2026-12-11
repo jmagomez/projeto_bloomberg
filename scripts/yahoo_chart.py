@@ -86,6 +86,40 @@ TOLERANCIA_OHLC = 0.005
 # tudo — nenhum calendário de feriado é necessário, o período vem na resposta.
 MARGEM_POS_FECHAMENTO = 3600
 
+# Quanto tempo depois do último negócio do pregão a barra diária da fonte pode
+# ser tratada como **final**.
+#
+# Não confundir com ``MARGEM_POS_FECHAMENTO``, que é a margem do after-market e
+# responde "o dia ainda está em movimento?". Esta responde outra pergunta, mais
+# difícil: "a fonte já terminou de consolidar o dia?" — e a resposta não é a
+# mesma, porque o Yahoo publica a barra diária antes de incorporar o leilão de
+# fechamento.
+#
+# Dois incidentes medidos, e eles derrubam qualquer margem curta:
+#
+# | pregão | publicado | valor | depois | valor |
+# | --- | --- | --- | --- | --- |
+# | 25/09/2026 | +4h09 e +6h02 | R$ 47,99 | +18h57 | **R$ 48,07** |
+# | 10/12/2026 | +1h19 | R$ 41,66 (vol 35,2 M) | +5h32 | **R$ 41,42** (vol 38,3 M) |
+#
+# No caso de 10/12 a diferença de volume — 3,1 M — é o próprio leilão de
+# fechamento entrando na barra, e a variação do dia saiu 1,17% no primeiro
+# e-mail e 0,58% no segundo. No caso de 25/09 a barra ainda estava errada
+# **seis horas** depois do fechamento.
+#
+# Doze horas é escolha conservadora entre as duas observações que delimitam o
+# problema (errado em +6h02, certo em +18h57), e não uma medida de quando a
+# fonte consolida — isso não se observa daqui. O custo é publicar na manhã
+# seguinte em vez da mesma noite; o benefício é nunca mandar dois e-mails com
+# fechamentos diferentes para o mesmo pregão. Entre os dois, a regra 1 decide.
+#
+# **Atenção ao viés da medição**: só se descobre que um valor estava errado
+# quando o pregão é republicado por acaso. Dos 19 pregões republicados na
+# história do repositório, 2 mudaram de fechamento. Entre os publicados uma
+# única vez não há como saber, e a taxa real de erro é desconhecida — razão a
+# mais para a margem larga.
+MARGEM_CONSOLIDACAO = 12 * 3600
+
 # Quanto depois do início do pregão a primeira barra intradiária ainda pode
 # começar para que a abertura dela valha como abertura do dia. Medido contra 60
 # pregões em 27/11/2026: a abertura derivada do intradiário bateu **exatamente**
@@ -485,14 +519,36 @@ def pregao_em_curso(res: dict, margem: int = MARGEM_POS_FECHAMENTO) -> bool:
     return int(inicio) <= agora < int(fim) + margem
 
 
+def fechamento_consolidado(res: dict, margem: int = MARGEM_CONSOLIDACAO) -> bool:
+    """Já passou tempo suficiente para a barra do último pregão ser final?
+
+    Mede contra ``meta.regularMarketTime`` — o último negócio do pregão —, e
+    não contra ``currentTradingPeriod.regular.end``. A diferença importa no fim
+    de semana: ``currentTradingPeriod`` pode apontar para a sessão seguinte, e
+    a trava ficaria presa até segunda; ``regularMarketTime`` continua marcando
+    a sexta-feira que de fato aconteceu.
+
+    Sem ``regularMarketTime`` devolve ``True``: não é esta trava que decide por
+    falta de informação. Quem barra a publicação nesse caso é
+    ``valida_atualidade``, como sempre foi.
+    """
+    market_time = (res.get("meta") or {}).get("regularMarketTime")
+    if not market_time:
+        return True
+    return int(datetime.now(UTC).timestamp()) >= int(market_time) + margem
+
+
 def estado_do_mercado(res: dict) -> dict:
     """Lê da resposta o que a fonte diz sobre o último pregão.
 
-    Retorna ``{"ultimo_pregao": ..., "aberto": bool, "operando": bool}``.
+    Retorna ``{"ultimo_pregao": ..., "aberto": bool, "operando": bool,
+    "consolidado": bool}``.
     ``ultimo_pregao`` é ``None`` quando a resposta não traz
     ``regularMarketTime`` — nesse caso não há como validar e a rotina apenas
     avisa, em vez de falhar por falta de informação. ``operando`` é ``aberto``
     esticado pela margem do after-market; ver ``pregao_em_curso``.
+    ``consolidado`` diz se já passou tempo suficiente para a barra do último
+    pregão ser final; ver ``fechamento_consolidado``.
     """
     meta = res.get("meta") or {}
     offset = int(meta.get("gmtoffset") or 0)
@@ -504,7 +560,12 @@ def estado_do_mercado(res: dict) -> dict:
     aberto = bool(inicio and fim and int(inicio) <= agora < int(fim))
 
     ultimo = data_da_bolsa(int(market_time), offset) if market_time else None
-    return {"ultimo_pregao": ultimo, "aberto": aberto, "operando": pregao_em_curso(res)}
+    return {
+        "ultimo_pregao": ultimo,
+        "aberto": aberto,
+        "operando": pregao_em_curso(res),
+        "consolidado": fechamento_consolidado(res),
+    }
 
 
 def _mescla(base: list[dict], extra: list[dict]) -> list[dict]:
@@ -628,7 +689,12 @@ def _uma_tentativa(
                         "'meta', abertura da série intradiária da mesma fonte"
                     )
 
-    estado = estado_melhor or {"ultimo_pregao": None, "aberto": False, "operando": False}
+    estado = estado_melhor or {
+        "ultimo_pregao": None,
+        "aberto": False,
+        "operando": False,
+        "consolidado": True,
+    }
     estado["barra_reconstruida"] = reconstruida
     # A trava não pode depender de `estado_melhor`, que só é escolhido entre as
     # respostas que trouxeram `regularMarketTime`. Se *qualquer* resposta disse

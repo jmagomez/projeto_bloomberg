@@ -1,8 +1,8 @@
 name: Atualiza dashboard PETR4
 
-# Três tentativas por pregão, todas idempotentes. Só a última alarma.
+# Quatro tentativas por pregão, todas idempotentes. Só a última alarma.
 #
-# **Por que três, e não uma.** O desenho anterior apostava num disparo único e
+# **Por que várias, e não uma.** O desenho anterior apostava num disparo único e
 # num piso de horário, sobre uma premissa medida: a fila do GitHub Actions
 # atrasa de 2 a 7 h. Em 28/11/2026 ela atrasou **8 h 48** — a rodada disparada
 # às 05:47 UTC executou às 14:35 UTC, 1 h 35 depois da abertura da B3. Sobre as
@@ -11,7 +11,7 @@ name: Atualiza dashboard PETR4
 # não tem compromisso de entrega: pode atrasar horas e pode não disparar.
 #
 # A saída não é ajustar o horário mais uma vez; é parar de depender de um
-# disparo único. Três tentativas cobrem a manhã inteira, e **a rotina é
+# disparo único. Quatro tentativas cobrem a manhã inteira, e **a rotina é
 # idempotente** desde `mesmo_conteudo`: a tentativa que chega depois de o
 # pregão já estar publicado compara o payload ignorando `updated`/`updated_utc`,
 # não reescreve nada, não commita e não manda e-mail. Foi essa propriedade que
@@ -27,18 +27,41 @@ name: Atualiza dashboard PETR4
 # código já resolve é desperdício — e contra atraso ele nem servia, porque piso
 # só segura quem chega cedo.
 #
-# **Os três horários.** 02:23, 05:41 e 08:17 UTC, de terça a sábado: a rodada
-# trata do pregão da véspera, e a de sábado cobre a sexta. Com a cauda de fila
-# medida, as janelas de execução se sobrepõem e cobrem de 02:23 a 17:17 UTC.
-# Quem cai dentro do pregão (13:00–20:00 UTC) é barrado por `pregao_em_curso` e
-# sai verde sem escrever nada; quem cai cedo demais sai `aguarda`. Basta uma
-# das três acertar, e as outras duas custam menos de um minuto de runner cada.
+# **Os quatro horários, e a janela que eles miram.** Desde o incidente de
+# 10/12/2026 há duas travas, não uma, e juntas elas definem uma janela estreita
+# em que publicar é seguro:
 #
-# **Só a última alarma.** Fonte atrasada nas duas primeiras tentativas é fato
+# - antes de **08:00 UTC** a barra do pregão da véspera ainda pode mudar na
+#   fonte — a trava de consolidação (12 h após o último negócio) segura;
+# - depois de **13:00 UTC** o pregão seguinte abriu, e `pregao_em_curso` segura.
+#
+# Sobram cinco horas. Com a fila do Actions variando de 2 h 58 a 8 h 48, nenhum
+# cron cai dentro dela com certeza, então são quatro tentativas escalonadas,
+# cada uma com uma fatia diferente da sua janela de execução dentro do alvo:
+#
+# |  cron   | executa (UTC) | dentro de 08:00–13:00 |
+# | ------- | ------------- | --------------------- |
+# | `02:23` | 05:21–11:11   | 55%                   |
+# | `04:11` | 07:09–12:59   | 86%                   |
+# | `05:41` | 08:39–14:29   | 75%                   |
+# | `06:53` | 09:51–15:41   | 54%                   |
+#
+# Quem cai fora sai pelo código 9 — verde, silencioso, nada escrito. Basta uma
+# acertar, e todas as outras do dia encontram o pregão já publicado e não
+# fazem nada, porque `mesmo_conteudo` torna a rotina idempotente.
+#
+# **Não mova isto para a noite.** A versão anterior destas instruções sugeria
+# disparar durante o pregão para publicar no mesmo dia, às 18:01 de Brasília.
+# A medição derrubou a ideia: a fonte ainda mexe na barra horas depois do
+# fechamento, e publicar cedo foi exatamente o que gerou dois e-mails com
+# fechamentos diferentes. Um e-mail certo na manhã seguinte vale mais do que
+# dois na véspera.
+#
+# **Só a última alarma.** Fonte atrasada nas três primeiras tentativas é fato
 # normal do dia; virar o job vermelho três vezes seria ensinar a ignorar o
 # alarme, que é exatamente o defeito que as rodadas #111 e #113 expuseram. O
 # passo "Atualiza dados" converte o código 2 em aviso verde quando não é a
-# última tentativa, e o e-mail de falha só sai na de 08:17 ou num disparo
+# última tentativa, e o e-mail de falha só sai na de 06:53 ou num disparo
 # manual.
 #
 # Minutos fora de :00 e :30, e diferentes entre si, porque esses são os
@@ -46,8 +69,9 @@ name: Atualiza dashboard PETR4
 on:
   schedule:
     - cron: "23 2 * * 2-6"
+    - cron: "11 4 * * 2-6"
     - cron: "41 5 * * 2-6"
-    - cron: "17 8 * * 2-6"
+    - cron: "53 6 * * 2-6"
   workflow_dispatch:
     inputs:
       forcar:
@@ -103,7 +127,7 @@ jobs:
           FORCAR_PREGAO_ABERTO: ${{ inputs.forcar && '1' || '' }}
           # Vazio num disparo manual, que por isso conta como tentativa final.
           CRON_DESTA_RODADA: ${{ github.event.schedule }}
-          CRON_FINAL: "17 8 * * 2-6"
+          CRON_FINAL: "53 6 * * 2-6"
         run: |
           pip install -r requirements-dashboard.txt
           set +e
@@ -120,7 +144,7 @@ jobs:
           # Dois códigos falam da **fonte**, não do código: 2 (dashboard parado
           # atrás da fonte) e 3 (fonte indisponível). Nas duas primeiras
           # tentativas do dia os dois ainda podem se resolver sozinhos, e
-          # derrubar o job três vezes pelo mesmo fato é a receita de alarme
+          # derrubar o job quatro vezes pelo mesmo fato é a receita de alarme
           # ignorado — foi o defeito que as rodadas #111 e #113 expuseram. Só a
           # última tentativa, e qualquer disparo manual, escalam para falha.
           #

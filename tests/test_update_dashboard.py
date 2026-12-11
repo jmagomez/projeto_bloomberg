@@ -488,14 +488,19 @@ def test_manchetes_sao_anexadas_a_cada_pregao_da_triagem():
 # --- a rotina só publica com o dia encerrado ---------------------------------
 
 
-def _coleta_falsa(operando):
+def _coleta_falsa(operando, consolidado=True):
     """Substitui a coleta de rede por uma resposta pronta, com o estado pedido."""
 
     def falsa(symbol, period1):
         return (
             [dict(p) for p in SERIE],
             {},
-            {"ultimo_pregao": "2026-08-21", "aberto": operando, "operando": operando},
+            {
+                "ultimo_pregao": "2026-08-21",
+                "aberto": operando,
+                "operando": operando,
+                "consolidado": consolidado,
+            },
             [],
         )
 
@@ -742,3 +747,84 @@ def test_data_de_hoje_na_b3_usa_o_fuso_da_bolsa(monkeypatch):
 
     monkeypatch.setattr(ud, "datetime", _Fixo)
     assert ud.data_de_hoje_na_b3() == "2026-10-28"
+
+
+# --- a trava de consolidação, no nível do main ------------------------------
+
+
+def test_main_nao_publica_pregao_que_a_fonte_ainda_pode_mexer(monkeypatch, tmp_path, capsys):
+    """O incidente de 10/12/2026, como regressão.
+
+    Bolsa fechada, after-market encerrado — `operando` é False e a trava antiga
+    deixaria publicar. A barra, porém, fechou há pouco e a fonte ainda vai
+    incorporar o leilão. Nada é escrito, e a saída é a mesma desistência
+    deliberada: job verde, nenhum e-mail.
+    """
+    monkeypatch.setattr(ud, "busca_serie_diaria", _coleta_falsa(False, consolidado=False))
+    monkeypatch.setattr(ud, "OUT", tmp_path / "data.js")
+    monkeypatch.setattr(ud, "ARQUIVO_NOTICIAS", tmp_path / "noticias.json")
+    monkeypatch.delenv(ud.VAR_FORCAR, raising=False)
+
+    assert ud.main() == ud.SAIDA_PREGAO_EM_CURSO
+    assert not (tmp_path / "data.js").exists()
+    assert not (tmp_path / "noticias.json").exists()
+    saida = capsys.readouterr().out.lower()
+    assert "leilão de fechamento" in saida
+    assert "nada foi escrito" in saida
+
+
+def test_main_publica_quando_o_pregao_ja_consolidou(monkeypatch, tmp_path):
+    monkeypatch.setattr(ud, "busca_serie_diaria", _coleta_falsa(False, consolidado=True))
+    monkeypatch.setattr(ud, "busca_fechamentos", lambda *a, **k: {})
+    monkeypatch.setattr(ud.nt, "busca_manchetes", lambda: [])
+    monkeypatch.setattr(ud, "OUT", tmp_path / "data.js")
+    monkeypatch.setattr(ud, "ARQUIVO_NOTICIAS", tmp_path / "noticias.json")
+    monkeypatch.delenv(ud.VAR_FORCAR, raising=False)
+
+    assert ud.main() == 0
+    assert (tmp_path / "data.js").exists()
+
+
+def test_a_trava_de_consolidacao_so_vale_para_o_pregao_recem_anunciado(monkeypatch, tmp_path):
+    """Série que termina num pregão anterior já consolidou havia muito.
+
+    Bloqueá-la seria parar a rotina sem motivo — e deixaria o dashboard parado
+    atrás de um dado que está pronto.
+    """
+
+    def coleta(symbol, period1):
+        return (
+            [dict(p) for p in SERIE],
+            {},
+            {
+                "ultimo_pregao": "2026-08-24",  # a fonte já anunciou outro pregão
+                "aberto": False,
+                "operando": False,
+                "consolidado": False,
+                "pendente": None,
+            },
+            [],
+        )
+
+    monkeypatch.setattr(ud, "busca_serie_diaria", coleta)
+    monkeypatch.setattr(ud, "busca_fechamentos", lambda *a, **k: {})
+    monkeypatch.setattr(ud.nt, "busca_manchetes", lambda: [])
+    monkeypatch.setattr(ud, "OUT", tmp_path / "data.js")
+    monkeypatch.setattr(ud, "ARQUIVO_NOTICIAS", tmp_path / "noticias.json")
+    monkeypatch.delenv(ud.VAR_FORCAR, raising=False)
+
+    # A série termina em 2026-08-21 e a fonte anuncia 2026-08-24: quem decide
+    # aqui é `situacao_da_coleta`, não a trava de consolidação.
+    assert ud.main() != ud.SAIDA_PREGAO_EM_CURSO
+
+
+def test_o_escape_explicito_tambem_vale_para_a_consolidacao(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(ud, "busca_serie_diaria", _coleta_falsa(False, consolidado=False))
+    monkeypatch.setattr(ud, "busca_fechamentos", lambda *a, **k: {})
+    monkeypatch.setattr(ud.nt, "busca_manchetes", lambda: [])
+    monkeypatch.setattr(ud, "OUT", tmp_path / "data.js")
+    monkeypatch.setattr(ud, "ARQUIVO_NOTICIAS", tmp_path / "noticias.json")
+    monkeypatch.setenv(ud.VAR_FORCAR, "1")
+
+    assert ud.main() == 0
+    assert "pode não estar consolidado" in capsys.readouterr().out

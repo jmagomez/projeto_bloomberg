@@ -328,6 +328,64 @@ def test_antes_da_abertura_nao_e_pregao_em_curso(monkeypatch):
     assert yc.pregao_em_curso(_resposta_do_dia()) is False
 
 
+# --- a trava de "a fonte já consolidou o dia?" -------------------------------
+#
+# Incidente de 10/12/2026: às 21:19 UTC, com o after-market encerrado havia 24
+# minutos, a rotina publicou o pregão de 10/12 a R$ 41,66 com 35,2 M de volume.
+# Às 01:32 republicou o mesmo pregão a R$ 41,42 com 38,3 M — os 3,1 M são o
+# leilão de fechamento. Dois e-mails, dois fechamentos, o primeiro errado.
+
+
+def test_logo_apos_o_after_market_o_dia_ainda_nao_esta_consolidado(monkeypatch):
+    """18:05 BRT: `pregao_em_curso` já liberou, mas a barra ainda pode mudar."""
+    monkeypatch.setattr(
+        yc, "datetime", _relogio_fixo(MARKET_TIME_SEX + yc.MARGEM_POS_FECHAMENTO + 300)
+    )
+    res = _resposta_do_dia()
+    assert yc.pregao_em_curso(res) is False  # a trava antiga deixa passar
+    assert yc.fechamento_consolidado(res) is False  # a nova segura
+
+
+def test_seis_horas_depois_ainda_nao_consolida(monkeypatch):
+    """O caso de 25/09/2026: a fonte ainda estava errada seis horas depois."""
+    monkeypatch.setattr(yc, "datetime", _relogio_fixo(MARKET_TIME_SEX + 6 * 3600))
+    assert yc.fechamento_consolidado(_resposta_do_dia()) is False
+
+
+def test_na_manha_seguinte_esta_consolidado(monkeypatch):
+    monkeypatch.setattr(yc, "datetime", _relogio_fixo(MARKET_TIME_SEX + 13 * 3600))
+    res = _resposta_do_dia()
+    assert yc.fechamento_consolidado(res) is True
+    assert yc.estado_do_mercado(res)["consolidado"] is True
+
+
+def test_consolidacao_mede_contra_o_ultimo_negocio_nao_contra_o_fim_do_periodo(monkeypatch):
+    """No fim de semana `currentTradingPeriod` pode apontar a sessão seguinte.
+
+    Medir contra ele prenderia a trava até segunda; `regularMarketTime` continua
+    marcando a sexta que de fato aconteceu.
+    """
+    monkeypatch.setattr(yc, "datetime", _relogio_fixo(MARKET_TIME_SEX + 30 * 3600))
+    res = _resposta_do_dia()
+    res["meta"]["currentTradingPeriod"] = {
+        "regular": {"start": TS_SEX_21 + 3 * 86400, "end": FIM_PREGAO_SEX + 3 * 86400}
+    }
+    assert yc.fechamento_consolidado(res) is True
+
+
+def test_sem_market_time_a_trava_de_consolidacao_nao_decide():
+    res = _resposta_do_dia()
+    del res["meta"]["regularMarketTime"]
+    assert yc.fechamento_consolidado(res) is True
+
+
+def test_margem_de_consolidacao_configuravel(monkeypatch):
+    monkeypatch.setattr(yc, "datetime", _relogio_fixo(MARKET_TIME_SEX + 2 * 3600))
+    res = _resposta_do_dia()
+    assert yc.fechamento_consolidado(res, margem=3600) is True
+    assert yc.fechamento_consolidado(res, margem=10 * 3600) is False
+
+
 def test_sem_periodo_de_negociacao_a_trava_nao_bloqueia():
     """Falta de informação não pode parar a rotina; quem valida o dado é outro."""
     res = _resposta_do_dia()

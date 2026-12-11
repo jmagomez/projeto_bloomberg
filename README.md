@@ -35,21 +35,25 @@ projeto_bloomberg/
 `scripts/update_dashboard.py` baixa a série diária da PETR4 desde 2010 no Yahoo
 Finance (preço e proventos), busca o Ibovespa (`^BVSP`) para a comparação,
 calcula os indicadores e escreve `data.js`. O GitHub Actions roda a rotina
-**uma vez por pregão, na manhã seguinte**, commita o `data.js` e envia um
-e-mail com o resumo do pregão. O cron dispara às 05:47 UTC de terça a sábado —
-terça a sábado porque a rodada trata do pregão do dia anterior, e a de sábado
-cobre a sexta.
+**na manhã seguinte ao pregão**, commita o `data.js` e envia **um** e-mail com
+o resumo. São quatro tentativas — crons às 02:23, 04:11, 05:41 e 06:53 UTC, de
+terça a sábado —, e só a primeira que encontra o dado pronto publica: as
+outras acham o pregão já publicado e não fazem nada.
 
-Os minutos são deliberadamente estranhos. `:00` e `:30` são os horários mais
-disputados na fila do GitHub Actions e o enfileiramento aqui chegou a atrasar a
-rodada em quase seis horas — o run agendado para 21:30 UTC só começou às 03:13
-UTC do dia seguinte.
+Quatro tentativas, e não uma, porque a fila do GitHub Actions atrasa de 2 h 58
+a 8 h 48 neste repositório. O cron não marca quando a rotina roda; marca
+quando ela entra na fila. Os minutos fora de `:00` e `:30` são deliberados:
+são os horários mais disputados.
 
-### Por que uma rodada só, e não três
+### Por que várias tentativas, se em outubro foram removidas
 
-Até 23/10/2026 a grade tinha três horários: 18:47, 20:47 e sábado às 08:13. A
-ideia era repescar quando a fonte não tivesse o pregão no primeiro horário. O
-efeito observado foi outro, e os dois sintomas tinham a mesma raiz.
+A grade teve três horários até 23/10/2026 — 18:47, 20:47 e sábado às 08:13 —,
+eles foram removidos, e agora são quatro de novo. Isso **não** é andar em
+círculo: o que mudou no meio foi o código, e é ele que torna a repetição
+barata hoje e cara naquela época. Vale reconstruir o raciocínio, porque a
+tentação de "simplificar para uma rodada só" volta.
+
+Na época, os dois sintomas tinham a mesma raiz.
 
 **Commits repetidos.** Em quatro das cinco últimas sextas, o mesmo pregão foi
 commitado três vezes. Comparando duas dessas publicações campo a campo, a única
@@ -77,11 +81,19 @@ As duas correções estão no código, não na grade:
   nada a fazer, saída 0) e `atrasado` (a fonte deve um pregão que o dashboard
   não tem — essa, sim, é falha).
 
-Com a rotina idempotente, repescagem deixou de ter função: ela existia para
-cobrir uma fonte instável e o que fazia era multiplicar commit e alarme. Se a
-rodada do dia falhar, a do dia seguinte recupera sozinha — a série é baixada
-inteira, não incrementalmente — e o e-mail de falha avisa. Para recuperar na
-hora, o disparo manual continua na aba Actions.
+Com essas duas correções a repetição deixou de custar: a segunda tentativa de
+um mesmo pregão não reescreve o arquivo, não commita, não manda e-mail e não
+alarma. Em outubro a grade foi reduzida a uma rodada porque, **sem elas**, cada
+rodada extra rendia um commit e um alarme. Hoje o cálculo é o oposto — e duas
+medições posteriores obrigaram a voltar a repetir:
+
+- a fila do Actions atrasou **8 h 48** em 28/11, e a rodada única executou
+  dentro do pregão, sem publicar nada;
+- a fonte ainda mexe na barra horas depois do fechamento, o que estreita a
+  janela segura para cinco horas por dia (ver *Duas travas, não uma*).
+
+Com uma janela de cinco horas e uma fila que varia seis, uma tentativa só é
+aposta. Para recuperar na hora, o disparo manual continua na aba Actions.
 
 ### Fonte atrasada não é rotina quebrada
 
@@ -222,48 +234,73 @@ intervalo. Antes de acrescentar fornecedor, esgote o que o atual já entrega. A
 porta para a COTAHIST fica aberta se um dia o problema deixar de ser um campo e
 passar a ser a fonte inteira.
 
-### A rotina só roda com a bolsa fechada
+### Duas travas, não uma
 
-A rodada agendada cai fora do pregão, e isso é aritmética verificável. A B3
-negocia das 13:00 às 20:00 UTC; o cron dispara às 05:47 UTC e a fila do GitHub
-Actions atrasa de 2 a 7 horas, medido neste repositório. Logo a execução começa
-entre 07:47 e 12:47 UTC — **mesmo no pior atraso observado, ainda 13 minutos
-antes da abertura.** Foi esse pior caso que escolheu o horário: qualquer cron
-mais tarde arriscaria executar com o pregão em curso, e aí a trava pularia o
-dia inteiro.
+A rotina só escreve quando **as duas** deixam, e elas respondem perguntas
+diferentes. A distinção não é acadêmica: confundi-las mandou dois e-mails com
+fechamentos diferentes para o mesmo pregão.
 
-### Um piso de horário, não um horário fixo
+**`pregao_em_curso` — "o dia ainda está em movimento?"** Lê
+`currentTradingPeriod` da própria resposta da fonte e considera o dia aberto
+durante o pregão regular mais uma hora, que cobre o after-market da B3 (até
+17:55 BRT). A B3 negocia das 13:00 às 20:00 UTC, então esta trava libera às
+21:00 UTC.
 
-A rotina rodava às 18:47 de Brasília, logo após o fechamento. Mudou para a
-manhã seguinte por um motivo medido: em 58 rodadas entre 15/09 e 27/11, **21%
-publicaram um pregão atrás**, porque o Yahoo anuncia o pregão horas antes de
-servir a barra diária. Em 27/11 a barra de 26/11 não existia às 00:55 de
-Brasília e já existia às 14:30. Rodar de manhã dá à fonte a noite inteira.
+**`fechamento_consolidado` — "a fonte já terminou de fechar o dia?"** Mede
+12 horas contra `regularMarketTime`. Existe porque a primeira não basta: o
+Yahoo publica a barra diária **antes** de incorporar o leilão de fechamento.
 
-O horário efetivo, porém, não é um parâmetro: ele é cron + fila, e a fila não é
-nossa. O que dá para garantir é um **piso**. Um passo do workflow segura a
-rodada que chegou cedo até 09:47 UTC:
+#### O incidente de 10/12/2026
 
-| começa | faz |
+| | 21:19 UTC | 01:32 UTC |
+| --- | --- | --- |
+| fechamento | R$ 41,66 | **R$ 41,42** |
+| volume | 35,2 M | **38,3 M** |
+| variação no dia | 1,17% | **0,58%** |
+
+Os 3,1 M de diferença no volume são o leilão de fechamento entrando na barra.
+Às 21:19 o after-market tinha encerrado havia 24 minutos — `pregao_em_curso`
+liberou corretamente — e mesmo assim o dado não estava pronto. Foram dois
+e-mails, e o primeiro trazia um fechamento que nunca existiu.
+
+Não é caso isolado: em 25/09/2026 a barra ainda estava errada **seis horas**
+depois do fechamento (R$ 47,99 às +4 h09 e +6 h02; R$ 48,07 às +18 h57). Não
+há margem curta que resolva, e por isso a margem é de 12 horas.
+
+Um aviso sobre a medição: só se descobre que um valor estava errado quando o
+pregão é republicado por acaso. Dos 19 pregões republicados na história do
+repositório, 2 mudaram de fechamento — entre os publicados uma única vez não
+há como saber. A taxa real é desconhecida e maior que 2/19, o que é razão a
+mais para a margem larga.
+
+#### A janela que sobra
+
+As duas travas recortam cinco horas por dia em que publicar é seguro:
+
+| | |
 | --- | --- |
-| 07:47 | espera 2 h, publica 09:47 |
-| 09:46 | espera 1 min, publica 09:47 |
-| 09:47 ou depois | segue direto, sem esperar |
+| antes de **08:00 UTC** | a barra ainda pode mudar — a consolidação segura |
+| **08:00–13:00 UTC** | janela útil |
+| depois de **13:00 UTC** | o pregão seguinte abriu — `pregao_em_curso` segura |
 
-Na maior parte das rodadas o `sleep` é zero. O teto de 3 h existe para nunca
-prender um runner por acidente, e 09:47 está longe o bastante da abertura para
-que a espera jamais empurre a rodada para dentro do pregão.
+Nenhum cron cai lá dentro com certeza, dada a fila. Daí as quatro tentativas,
+escalonadas para que cada uma tenha uma fatia diferente da sua janela de
+execução dentro do alvo:
 
-Mas horário de cron é pedido, não garantia. A garantia é uma trava no código:
-`pregao_em_curso` lê `currentTradingPeriod` da própria resposta da fonte e a
-rotina sai por `SAIDA_PREGAO_EM_CURSO` (9) **antes de escrever qualquer coisa**
-se o dia ainda estiver em movimento. A margem de uma hora depois do fim do
-regular cobre o after-market da B3 (até 17:55), que `currentTradingPeriod` não
-enxerga: às 17:30 a fonte já diz "fechado" e o dia ainda muda.
+| cron | executa (UTC) | dentro de 08:00–13:00 |
+| --- | --- | --- |
+| 02:23 | 05:21–11:11 | 55% |
+| 04:11 | 07:09–12:59 | 86% |
+| 05:41 | 08:39–14:29 | 75% |
+| 06:53 | 09:51–15:41 | 54% |
 
-A saída 9 não é falha. O workflow a trata à parte: pula o commit e os e-mails e
-termina verde. Uma desistência esperada que disparasse alerta todo dia seria a
-forma mais rápida de treinar alguém a ignorar o alarme.
+Quem cai fora sai por `SAIDA_PREGAO_EM_CURSO` (9) **antes de escrever qualquer
+coisa**. A saída 9 não é falha: o workflow pula o commit e os e-mails e termina
+verde. Uma desistência esperada que disparasse alerta todo dia seria a forma
+mais rápida de treinar alguém a ignorar o alarme.
+
+E o custo de publicar só na manhã seguinte é aceito de propósito. Um e-mail
+certo às 6 h vale mais do que dois na véspera, um deles errado.
 
 Para publicar no meio do dia sabendo o que se está fazendo, o disparo manual na
 aba Actions tem a opção **Publicar mesmo com a bolsa operando** (variável
@@ -386,8 +423,9 @@ mudou desde a última vez; a fonte serviu cache velho com o dashboard já em dia
 ou a fonte ainda deve o pregão que acabou de fechar e a rotina aguarda a
 próxima rodada) · `2` a fonte deve um pregão e o dashboard **está parado atrás
 dele há mais de uma rodada** — nada foi escrito · `3` fonte indisponível · `9` a
-bolsa ainda estava operando e a rotina desistiu sem escrever nada (rodar de novo
-depois do fechamento, ou `FORCAR_PREGAO_ABERTO=1` para publicar mesmo assim).
+bolsa ainda estava operando, **ou o pregão fechou há menos de 12 h e a fonte
+ainda pode mexer na barra**, e a rotina desistiu sem escrever nada (rodar de
+novo mais tarde, ou `FORCAR_PREGAO_ABERTO=1` para publicar mesmo assim).
 
 Nos casos de saída `0` em que nada foi escrito, o workflow não commita e não
 manda e-mail. O e-mail do pregão só sai quando o `data.js` de fato mudou — uma
@@ -415,9 +453,12 @@ manchete nova para um pregão fora da janela publicada versiona o
 
 ```bash
 pip install -r requirements-dev.txt
-pytest        # nenhum teste acessa a rede
+pytest        # 198 testes, nenhum acessa a rede
 ruff check .
 ```
+
+Dez deles cobrem as duas travas de publicação, incluindo os dois incidentes de
+fechamento não consolidado (25/09 e 10/12 de 2026) como regressão.
 
 ## Estrutura do `data.js`
 

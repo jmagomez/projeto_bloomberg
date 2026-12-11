@@ -54,22 +54,40 @@ Cada defesa tem um docstring que diz qual incidente a pediu. Antes de
 4. **Nenhum calendário de feriados.** `meta.regularMarketTime` já responde "qual
    foi o último pregão" em feriados e emendas. Toda vez que alguém for tentado a
    codificar feriados da B3, a resposta é: pergunte à fonte.
-5. **A rotina só publica com o pregão encerrado.** O cron pede; `pregao_em_curso`
-   é que garante. Vale para qualquer horário de disparo.
-6. **Três tentativas por pregão, não uma.** Crons `23 2`, `41 5` e `17 8`,
-   de terça a sábado, todas tratando do pregão da véspera. **Não tente voltar
-   ao disparo único**: ele foi tentado com piso de horário e caiu em 28/11/2026,
-   quando a fila do Actions atrasou **8 h 48** e a rodada das 05:47 executou às
-   14:35 UTC, dentro do pregão. A premissa de que a fila cabe em 7 h está
-   medida e falsificada — 19 rodadas: mediana 4,85 h, máximo 8,80 h — e
-   `schedule` no GitHub Actions não promete entrega.
-   O que torna três tentativas baratas é `mesmo_conteudo`: a segunda e a
-   terceira não reescrevem, não commitam e não mandam e-mail. **Isso não valia
-   em outubro**, quando as rodadas extras foram removidas — por isso aquela
-   remoção não contradiz esta regra.
-   Não há mais piso de horário. Chegar cedo demais devolve `aguarda` (verde,
-   silencioso) e a tentativa seguinte resolve; um `sleep` de quatro horas num
-   runner resolvia o que o código já resolve, e contra atraso nem servia.
+5. **São duas travas, e elas respondem perguntas diferentes.** Confundi-las
+   custou o incidente de 10/12/2026.
+   - `pregao_em_curso` responde **"o dia ainda está em movimento?"**. Mede o
+     regular mais 1 h de after-market, contra `currentTradingPeriod`.
+   - `fechamento_consolidado` responde **"a fonte já terminou de fechar o
+     dia?"**. Mede 12 h contra `regularMarketTime`, porque o Yahoo publica a
+     barra diária **antes** de incorporar o leilão de fechamento.
+   Em 10/12 a primeira liberou às 21:00 UTC e a rotina publicou o pregão a
+   R$ 41,66 com 35,2 M de volume; às 01:32 republicou o mesmo pregão a
+   R$ 41,42 com 38,3 M. Os 3,1 M de diferença são o leilão. **Dois e-mails,
+   dois fechamentos, o primeiro errado.** A variação do dia saiu 1,17% no
+   primeiro e 0,58% no segundo.
+   Em 25/09/2026 a barra ainda estava errada **seis horas** depois do
+   fechamento. Não existe margem curta que funcione, e por isso a nova trava é
+   larga: melhor um e-mail certo na manhã seguinte do que dois na véspera.
+   A trava só vale para o pregão que a fonte acabou de anunciar — série que
+   termina num pregão anterior já consolidou havia muito.
+6. **Quatro tentativas por pregão, e todas miram a mesma janela de cinco
+   horas.** Crons `23 2`, `11 4`, `41 5` e `53 6`, de terça a sábado, todas
+   tratando do pregão da véspera.
+   As duas travas da regra 5 definem a janela: **antes de 08:00 UTC** a barra
+   ainda pode mudar na fonte; **depois de 13:00 UTC** o pregão seguinte abriu.
+   Sobram cinco horas, e a fila do Actions varia de 2 h 58 a 8 h 48 — nenhum
+   cron cai dentro dela com certeza. Daí quatro tentativas escalonadas, com
+   55%, 86%, 75% e 54% das suas janelas de execução dentro do alvo.
+   **Não volte ao disparo único**: ele caiu em 28/11/2026, quando a fila
+   atrasou 8 h 48 e a rodada das 05:47 executou às 14:35, dentro do pregão.
+   **E não mova para a noite**: essa ideia chegou a ser escrita aqui, com o
+   argumento de disparar durante o pregão para publicar no mesmo dia. A
+   medição de 10/12 a derrubou.
+   O que torna quatro tentativas baratas é `mesmo_conteudo`: as outras três
+   encontram o pregão já publicado e não reescrevem, não commitam e não mandam
+   e-mail. **Isso não valia em outubro**, quando as rodadas extras foram
+   removidas — por isso aquela remoção não contradiz esta regra.
 7. **Alarme só quando há ação possível.** Fonte atrasada numa noite é aviso, não
    falha. Um alarme que toca em dia normal ensina a ignorar o alarme — foi assim
    que 34 rodadas falharam sem que nada estivesse errado.
@@ -93,7 +111,7 @@ Cada defesa tem um docstring que diz qual incidente a pediu. Antes de
 | 0 | publicou, ou não havia o que publicar | commit se houve diff; e-mail se `data.js` mudou |
 | 2 | dashboard parado atrás da fonte há mais de uma rodada | job vermelho, e-mail de erro |
 | 3 | fonte indisponível | job vermelho, e-mail de erro |
-| 9 | bolsa operando; nada foi escrito | job **verde**, passos seguintes pulados |
+| 9 | bolsa operando, ou pregão ainda não consolidado na fonte; nada foi escrito | job **verde**, passos seguintes pulados |
 
 Mudar esses códigos exige mudar o workflow junto.
 
@@ -185,7 +203,7 @@ mexer no pipeline em Python ler duas páginas que não o ajudam.
 | arquivo | o que faz | quando roda | escreve no repo |
 | --- | --- | --- | --- |
 | `ci.yml` | lint e formatação (informativos) + `pytest` | push em `main` e pull request | não (`contents: read`) |
-| `update-dashboard.yml` | coleta, commit e e-mail | `23 2`, `41 5` e `17 8`, terça a sábado (UTC); ou manual | **sim** (`contents: write`) |
+| `update-dashboard.yml` | coleta, commit e e-mail | `23 2`, `11 4`, `41 5` e `53 6`, terça a sábado (UTC); ou manual | **sim** (`contents: write`) |
 
 Os passos de `update-dashboard.yml`, na ordem, com o que liga cada um:
 
@@ -194,7 +212,7 @@ Os passos de `update-dashboard.yml`, na ordem, com o que liga cada um:
 | `checkout` | — |
 | Verifica secrets de e-mail | — (define `steps.mail.outputs.ok`) |
 | `setup-python` | — |
-| Atualiza dados | — (define `pulou`; saída 9 vira `pulou=true` e `exit 0`; saídas 2 e 3 viram aviso verde fora da última tentativa) |
+| Atualiza dados | — (define `pulou`; saída 9 vira `pulou=true` e `exit 0`; saídas 2 e 3 viram aviso verde fora da última tentativa). **As duas travas da regra 5 rodam aqui dentro**, antes de qualquer escrita |
 | Commita se houver mudança | `pulou != 'true'` (define `commitou` e `data_js`) |
 | Extrai resumo para o e-mail | `pulou != 'true' && data_js == 'true'` |
 | Envia e-mail com o dashboard | o anterior **+** `success()` **+** `mail.ok == 'true'` |
@@ -203,7 +221,7 @@ Os passos de `update-dashboard.yml`, na ordem, com o que liga cada um:
 Quatro coisas que não se veem lendo o YAML rápido:
 
 - **Só a última tentativa do dia alarma.** O passo "Atualiza dados" compara
-  `github.event.schedule` com `17 8 * * 2-6` e, fora dela, converte os códigos
+  `github.event.schedule` com `53 6 * * 2-6` e, fora dela, converte os códigos
   2 e 3 — os dois que falam da **fonte** — em aviso verde. Disparo manual tem
   `github.event.schedule` vazio e por isso conta como final. Qualquer outro
   código diferente de zero derruba o job em qualquer tentativa: esses falam do
@@ -234,18 +252,47 @@ Foram acrescentados às duas listas, `push` e `pull_request`, em 27/11/2026
   existem, então o template continua copiável inteiro; mas se em algum desses
   repos `data.js` for **código**, e não saída de rotina, a linha precisa sair lá.
 
+## O relógio da rotina
+
+Quatro tempos, e confundi-los custou três correções seguidas:
+
+| tempo | quem controla | valor |
+| --- | --- | --- |
+| disparo do cron | nós | o que está no `schedule` |
+| fila do Actions | ninguém | 2 h 58 a 8 h 48 (mediana 4,85 h, n=19) |
+| fim do after-market | a B3 | fechamento + 1 h = 21:00 UTC |
+| consolidação da fonte | o Yahoo | **não se observa daqui**; medido errado até +6 h |
+
+As duas primeiras linhas dizem que **o cron não marca quando a rotina roda,
+marca quando ela entra na fila**. As duas últimas dizem que estar fora do
+pregão não é o mesmo que o dado estar pronto.
+
+Sobre a quarta linha, um aviso de método: só se descobre que um valor estava
+errado quando o pregão é republicado por acaso. Dos 19 pregões republicados na
+história do repositório, 2 mudaram de fechamento. Entre os publicados uma
+única vez não há como saber — **a taxa real de erro é desconhecida e é maior
+que 2/19**. Toda escolha de margem aqui é conservadora de propósito.
+
 ## Ambiente: o que não funciona daqui
 
 Isto é friction conhecida, redescoberta a cada sessão. Não gaste tempo:
 
-- **Não dá para escrever neste repo a partir da sessão.** `git push` bate no
-  proxy ("not in this session's authorized repository set"), e desde 27/11/2026
-  `gh` e o MCP do GitHub (`push_files`) devolvem 403 para o repositório
-  **inteiro**, não só para `.github/workflows/`. A mensagem do 403 sugere um
-  `add_repo`; essa ferramenta não está exposta. **Teste a escrita antes de
-  criar branch** — criar uma branch para um caminho que não existe gasta uma
-  rodada de CI à toa, o que já aconteceu. Dois caminhos funcionam, nesta ordem
-  de preferência:
+- **O MCP do GitHub escreve; `git push` e `gh` não.** Isto foi medido em
+  11/12/2026, e **corrige o que este arquivo afirmava antes**: a versão anterior
+  dizia que o MCP devolvia 403 para o repositório inteiro. Não devolve. O que
+  cada caminho faz:
+
+  | caminho | resultado |
+  | --- | --- |
+  | `git push` por HTTPS | 403 do proxy ("not in this session's authorized repository set") |
+  | `gh api` | 403 |
+  | MCP `get_file_contents`, `create_branch`, `push_files`, `create_pull_request` | **funcionam** |
+  | MCP `push_files` em `.github/workflows/**` | 403 "Resource not accessible by integration" — falta o escopo `workflows` ao token |
+
+  Ou seja: **todo o repositório vai por MCP, menos os workflows.** A afirmação
+  errada aqui custou semanas de commits manuais que não eram necessários; se for
+  reescrevê-la de novo, teste antes de escrever.
+  Para `.github/workflows/**`, dois caminhos, nesta ordem de preferência:
   1. **Pedir ao usuário que commite.** Entregue o arquivo pronto com
      `SendUserFile` e diga o caminho exato. Já funcionou, e é o mais rápido.
   2. **Editor web pelo navegador** (extensão Claude in Chrome): abrir
@@ -289,6 +336,22 @@ fez à mão:
 git clone -q --depth 1 --branch <branch> https://github.com/jmagomez/projeto_bloomberg.git chk
 cmp <arquivo-local> chk/<arquivo>
 ```
+
+Há um jeito mais barato, que não baixa nada e não gasta contexto: o hash do blob
+do git é determinístico, e a listagem de diretório do MCP devolve o de cada
+arquivo. Compare os dois lados:
+
+```bash
+git hash-object <arquivo-local>     # local
+```
+
+```
+get_file_contents(path="scripts/", ref="refs/heads/<branch>", fields=["name","sha"])
+```
+
+SHAs iguais significam bytes iguais — é a mesma garantia do `cmp`, por uma
+chamada de listagem em vez de um clone. Use isto por padrão e o clone quando
+precisar do arquivo em disco de verdade.
 
 Ao delegar a transcrição a um subagente, exija que ele escreva a cópia em disco
 e rode `cmp` **antes** de publicar: um retry de `push_files` é outra retranscrição

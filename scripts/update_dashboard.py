@@ -35,6 +35,14 @@ ou after-market dentro da margem — ela sai por ``SAIDA_PREGAO_EM_CURSO`` sem
 escrever nada. Isso não é redundância do cron: o horário do disparo não está sob
 o nosso controle (fila do Actions, disparo manual), e publicar no meio do dia
 significaria mandar por e-mail um "fechamento" que ainda vai mudar.
+
+**E só publica o pregão que a fonte já consolidou.** São duas travas, e elas
+respondem perguntas diferentes: ``operando`` pergunta se o dia ainda está em
+movimento; ``consolidado`` pergunta se o Yahoo já terminou de fechar a barra.
+Em 10/12/2026 a primeira estava satisfeita e a segunda não existia — o pregão
+foi publicado às 21:19 UTC a R$ 41,66 e republicado às 01:32 a R$ 41,42, porque
+o leilão de fechamento entrou na barra depois. Dois e-mails, dois fechamentos,
+o mesmo pregão. Ver ``yahoo_chart.fechamento_consolidado``.
 """
 
 from __future__ import annotations
@@ -51,6 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import analitica as an  # noqa: E402
 import noticias as nt  # noqa: E402
 from yahoo_chart import (  # noqa: E402
+    MARGEM_CONSOLIDACAO,
     DadosDesatualizadosError,
     ErroTransitorio,
     busca_fechamentos,
@@ -804,6 +813,36 @@ def main() -> int:
         print(
             f"[update] aviso: pregão em curso, mas {VAR_FORCAR} foi definida — "
             "publicando mesmo assim. A barra parcial do dia continua descartada."
+        )
+
+    # Segunda trava, e ela responde a outra pergunta. ``operando`` pergunta "o
+    # dia ainda está em movimento?"; esta pergunta "a fonte já terminou de
+    # consolidar o dia?". São coisas diferentes, e confundi-las custou o
+    # incidente de 10/12/2026: às 21:19 UTC — com o after-market encerrado há
+    # 24 minutos, portanto fora de ``operando`` — a rotina publicou o pregão de
+    # 10/12 a R$ 41,66 com 35,2 M de volume, e às 01:32 republicou o mesmo
+    # pregão a R$ 41,42 com 38,3 M. Os 3,1 M de diferença são o leilão de
+    # fechamento. Dois e-mails, dois fechamentos, o primeiro errado.
+    #
+    # A trava só vale para o pregão que a fonte acabou de anunciar. Uma série
+    # que termina num pregão anterior já está consolidada havia muito, e
+    # bloqueá-la seria parar a rotina sem motivo.
+    if (
+        estado.get("ultimo_pregao")
+        and linhas[-1]["d"] == estado["ultimo_pregao"]
+        and not estado.get("consolidado", True)
+    ):
+        if not trava_dispensada():
+            print(
+                f"::notice::O pregão de {linhas[-1]['d']} fechou há menos de "
+                f"{MARGEM_CONSOLIDACAO // 3600} h e a fonte ainda pode mexer na barra — "
+                "o leilão de fechamento costuma entrar depois. A rodada não publica; "
+                "a próxima tentativa resolve. Nada foi escrito."
+            )
+            return SAIDA_PREGAO_EM_CURSO
+        print(
+            f"[update] aviso: o pregão de {linhas[-1]['d']} pode não estar consolidado, "
+            f"mas {VAR_FORCAR} foi definida — publicando mesmo assim."
         )
 
     anterior = le_payload_atual(OUT)

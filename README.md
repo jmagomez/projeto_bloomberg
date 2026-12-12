@@ -613,7 +613,7 @@ window.PETR4 = {
 ### Metodologia dos blocos analíticos
 
 Estão em `scripts/analitica.py`, que é código puro — sem rede, sem estado, e
-testado com números conferiíveis à mão. Quatro decisões valem ser lidas antes de
+testado com números conferiveis à mão. Quatro decisões valem ser lidas antes de
 usar os números:
 
 **Retornos logarítmicos** em correlação, beta e volatilidade; aritméticos em

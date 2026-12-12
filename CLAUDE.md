@@ -21,13 +21,14 @@ Cada defesa tem um docstring que diz qual incidente a pediu. Antes de
 | 15/09 a 27/11 | pregão anunciado em `regularMarketTime` e barra diária omitida, em 21% das rodadas | `recompoe_barra_ausente` + rodada de manhã |
 | 2026-11-26 | (nossa, não da fonte) e-mail anunciando fechamento de dois dias antes | assunto montado em `emit_summary.py` |
 | 25/10 a 11/12 | (nossa) painel do Brent publicado com 36% dos pontos por 7 semanas, sem ninguém ver | repetição em `indice_base_100` + `cobertura_auxiliar` no payload + `suprime_paineis_rarefeitos` |
+| 2026-12-12 | (nossa) e-mail do pregão de sexta chegando às 14:00 BRT de sábado, depois de 10 h 08 de fila | `dentro_da_janela` + grade de crons que cobre fila de 0 a 14 h |
 
 ## Mapa do código
 
 | arquivo | o que é | linhas (aprox.) |
 | --- | --- | ---: |
 | `scripts/yahoo_chart.py` | cliente da fonte e **todas** as defesas de coleta | 771 |
-| `scripts/update_dashboard.py` | monta o payload, decide publicar, escreve `data.js` | 924 |
+| `scripts/update_dashboard.py` | monta o payload, decide publicar, escreve `data.js` | 1116 |
 | `scripts/analitica.py` | cálculo financeiro puro — sem rede, sem estado | 567 |
 | `scripts/noticias.py` | coleta e acervo de manchetes | 244 |
 | `scripts/emit_summary.py` | o e-mail: assunto, título, banner, números | 113 |
@@ -55,40 +56,77 @@ Cada defesa tem um docstring que diz qual incidente a pediu. Antes de
 4. **Nenhum calendário de feriados.** `meta.regularMarketTime` já responde "qual
    foi o último pregão" em feriados e emendas. Toda vez que alguém for tentado a
    codificar feriados da B3, a resposta é: pergunte à fonte.
-5. **São duas travas, e elas respondem perguntas diferentes.** Confundi-las
-   custou o incidente de 10/12/2026.
+5. **São três travas, e elas respondem perguntas diferentes.** Confundi-las
+   custou os incidentes de 10/12/2026 e de 12/12/2026.
    - `pregao_em_curso` responde **"o dia ainda está em movimento?"**. Mede o
      regular mais 1 h de after-market, contra `currentTradingPeriod`.
    - `fechamento_consolidado` responde **"a fonte já terminou de fechar o
      dia?"**. Mede 12 h contra `regularMarketTime`, porque o Yahoo publica a
      barra diária **antes** de incorporar o leilão de fechamento.
-   Em 10/12 a primeira liberou às 21:00 UTC e a rotina publicou o pregão a
-   R$ 41,66 com 35,2 M de volume; às 01:32 republicou o mesmo pregão a
-   R$ 41,42 com 38,3 M. Os 3,1 M de diferença são o leilão. **Dois e-mails,
-   dois fechamentos, o primeiro errado.** A variação do dia saiu 1,17% no
-   primeiro e 0,58% no segundo.
+   - `dentro_da_janela` responde **"que horas são aqui?"**. Compara o relógio
+     UTC contra `JANELA_PUBLICACAO` (08:00–13:00 UTC = 05:00–10:00 BRT).
+
+   *Sobre a segunda.* Em 10/12 a primeira liberou às 21:00 UTC e a rotina
+   publicou o pregão a R$ 41,66 com 35,2 M de volume; às 01:32 republicou o
+   mesmo pregão a R$ 41,42 com 38,3 M. Os 3,1 M de diferença são o leilão.
+   **Dois e-mails, dois fechamentos, o primeiro errado.** A variação do dia
+   saiu 1,17% no primeiro e 0,58% no segundo.
    Em 25/09/2026 a barra ainda estava errada **seis horas** depois do
-   fechamento. Não existe margem curta que funcione, e por isso a nova trava é
+   fechamento. Não existe margem curta que funcione, e por isso a trava é
    larga: melhor um e-mail certo na manhã seguinte do que dois na véspera.
-   A trava só vale para o pregão que a fonte acabou de anunciar — série que
+   Ela só vale para o pregão que a fonte acabou de anunciar — série que
    termina num pregão anterior já consolidou havia muito.
-6. **Quatro tentativas por pregão, e todas miram a mesma janela de cinco
-   horas.** Crons `23 2`, `11 4`, `41 5` e `53 6`, de terça a sábado, todas
-   tratando do pregão da véspera.
-   As duas travas da regra 5 definem a janela: **antes de 08:00 UTC** a barra
-   ainda pode mudar na fonte; **depois de 13:00 UTC** o pregão seguinte abriu.
-   Sobram cinco horas, e a fila do Actions varia de 2 h 58 a 8 h 48 — nenhum
-   cron cai dentro dela com certeza. Daí quatro tentativas escalonadas, com
-   55%, 86%, 75% e 54% das suas janelas de execução dentro do alvo.
+
+   *Sobre a terceira.* As duas primeiras dependem de **haver pregão**. No
+   sábado e no feriado não há, e então nada segura uma rodada que chegou tarde:
+   em 12/12/2026 o GitHub executou um só dos quatro disparos do dia, com 10 h 08
+   de fila, às 17:00 UTC. Era sábado, `operando` era falso, a barra de sexta já
+   consolidara — e o e-mail saiu às 14:00 de Brasília. A terceira trava é a
+   única que funciona num dia sem pregão.
+   **Ela tem preço, e o preço foi aceito de propósito**: quando toda a grade
+   erra a janela, o pregão não vai por e-mail naquele dia. O fechamento entra
+   na série na publicação seguinte, mas o e-mail daquele dia falará de outro
+   pregão. E-mail na hora certa ou e-mail nenhum — foi o que o usuário pediu
+   ao relatar as 14:00.
+6. **A grade de crons é escolhida por faixa de fila, não por horário bonito.**
+   A execução é **disparo + fila**, e a fila não se controla. Então não se
+   escolhe "a que horas rodar": escolhe-se, para cada cron, **que faixa de fila
+   ele converte em execução dentro da janela** de 08:00–13:00 UTC. Três crons
+   espaçados de 4 h 45 cobrem de **0 a 14 h 18 de fila sem buraco**, com 15 min
+   de sobreposição em cada emenda:
+
+   | cron | dispara | cobre fila de |
+   | --- | --- | --- |
+   | `42 22 * * 1-5` | véspera, 22:42 UTC | 9,30 h a 14,30 h |
+   | `27 3 * * 2-6` | 03:27 UTC | 4,55 h a 9,55 h |
+   | `12 8 * * 2-6` | 08:12 UTC | 0,00 h a 4,80 h |
+
+   Sob os nove atrasos diários já medidos (0,09 h a 10,13 h) o e-mail cai entre
+   **05:12 e 09:09 de Brasília**. **Não prometa um horário exato**: disparo mais
+   fila não é determinístico, e o que a grade garante é o intervalo.
+   `tests/test_grade_de_crons.py` lê o YAML e refaz essa conta — a grade não
+   pode mudar sem a conta fechar.
+   **Cobrir fila curta importa mais do que cobrir fila longa**: a grade anterior
+   cobria de 2,90 h a 17,45 h e teria errado quatro dos nove dias medidos,
+   justamente os de fila baixa (0,09 h, 0,65 h, 1,94 h, 2,63 h).
    **Não volte ao disparo único**: ele caiu em 28/11/2026, quando a fila
    atrasou 8 h 48 e a rodada das 05:47 executou às 14:35, dentro do pregão.
+   (Esse 8 h 48 é um evento observado; a faixa de 2,97 h a 7,78 h abaixo é a
+   distribuição das 24 rodadas do cron das 21:47. São coisas diferentes e
+   confundi-las foi o erro corrigido nesta revisão.)
    **E não mova para a noite**: essa ideia chegou a ser escrita aqui, com o
    argumento de disparar durante o pregão para publicar no mesmo dia. A
    medição de 10/12 a derrubou.
-   O que torna quatro tentativas baratas é `mesmo_conteudo`: as outras três
+   **Nem acrescente um `sleep` no runner.** Segurar o job para cair na janela é
+   pagar minuto de Actions pelo que a trava de janela faz de graça; e contra
+   atraso o piso não serve, porque piso só segura quem chega cedo.
+   O que torna três tentativas baratas é `mesmo_conteudo`: as outras duas
    encontram o pregão já publicado e não reescrevem, não commitam e não mandam
    e-mail. **Isso não valia em outubro**, quando as rodadas extras foram
    removidas — por isso aquela remoção não contradiz esta regra.
+   **A grade não tem folga entre dias**: o pregão de sexta tem as três
+   tentativas de sexta-noite/sábado e nada mais. Se as três falharem, o
+   fechamento de sexta não vai por e-mail.
 7. **Alarme só quando há ação possível.** Fonte atrasada numa noite é aviso, não
    falha. Um alarme que toca em dia normal ensina a ignorar o alarme — foi assim
    que 34 rodadas falharam sem que nada estivesse errado.
@@ -112,7 +150,7 @@ Cada defesa tem um docstring que diz qual incidente a pediu. Antes de
 | 0 | publicou, ou não havia o que publicar | commit se houve diff; e-mail se `data.js` mudou |
 | 2 | dashboard parado atrás da fonte há mais de uma rodada | job vermelho, e-mail de erro |
 | 3 | fonte indisponível | job vermelho, e-mail de erro |
-| 9 | bolsa operando, ou pregão ainda não consolidado na fonte; nada foi escrito | job **verde**, passos seguintes pulados |
+| 9 | bolsa operando, pregão ainda não consolidado na fonte, ou execução fora da janela de 08:00–13:00 UTC; nada foi escrito | job **verde**, passos seguintes pulados |
 
 Mudar esses códigos exige mudar o workflow junto.
 
@@ -217,7 +255,7 @@ mexer no pipeline em Python ler duas páginas que não o ajudam.
 | arquivo | o que faz | quando roda | escreve no repo |
 | --- | --- | --- | --- |
 | `ci.yml` | lint e formatação (informativos) + `pytest` | push em `main` e pull request | não (`contents: read`) |
-| `update-dashboard.yml` | coleta, commit e e-mail | `23 2`, `11 4`, `41 5` e `53 6`, terça a sábado (UTC); ou manual | **sim** (`contents: write`) |
+| `update-dashboard.yml` | coleta, commit e e-mail | `42 22` (seg–sex), `27 3` e `12 8` (ter–sáb), em UTC; ou manual | **sim** (`contents: write`) |
 
 Os passos de `update-dashboard.yml`, na ordem, com o que liga cada um:
 
@@ -226,7 +264,7 @@ Os passos de `update-dashboard.yml`, na ordem, com o que liga cada um:
 | `checkout` | — |
 | Verifica secrets de e-mail | — (define `steps.mail.outputs.ok`) |
 | `setup-python` | — |
-| Atualiza dados | — (define `pulou`; saída 9 vira `pulou=true` e `exit 0`; saídas 2 e 3 viram aviso verde fora da última tentativa). **As duas travas da regra 5 rodam aqui dentro**, antes de qualquer escrita |
+| Atualiza dados | — (define `pulou`; saída 9 vira `pulou=true` e `exit 0`; saídas 2 e 3 viram aviso verde fora da última tentativa). **As três travas da regra 5 rodam aqui dentro**, antes de qualquer escrita |
 | Commita se houver mudança | `pulou != 'true'` (define `commitou` e `data_js`) |
 | Extrai resumo para o e-mail | `pulou != 'true' && data_js == 'true'` |
 | Envia e-mail com o dashboard | o anterior **+** `success()` **+** `mail.ok == 'true'` |
@@ -235,11 +273,15 @@ Os passos de `update-dashboard.yml`, na ordem, com o que liga cada um:
 Quatro coisas que não se veem lendo o YAML rápido:
 
 - **Só a última tentativa do dia alarma.** O passo "Atualiza dados" compara
-  `github.event.schedule` com `53 6 * * 2-6` e, fora dela, converte os códigos
-  2 e 3 — os dois que falam da **fonte** — em aviso verde. Disparo manual tem
-  `github.event.schedule` vazio e por isso conta como final. Qualquer outro
-  código diferente de zero derruba o job em qualquer tentativa: esses falam do
-  nosso código, e defeito nosso não melhora esperando.
+  `github.event.schedule` com `12 8 * * 2-6` e, fora dela, converte os códigos
+  2 e 3 — os dois que falam da **fonte** — em aviso verde. `12 8` é o último a
+  disparar para um mesmo pregão porque é quem cobre a fila mais curta, não
+  porque tem a hora mais alta: `42 22` dispara na véspera.
+  Disparo manual tem `github.event.schedule` vazio e por isso conta como final.
+  Qualquer outro código diferente de zero derruba o job em qualquer tentativa:
+  esses falam do nosso código, e defeito nosso não melhora esperando.
+  A trava de janela fica **depois** das checagens de fonte justamente para não
+  calar esse alarme quando a tentativa final sai da fila fora de hora.
 
 - **`pulou` desliga commit, resumo e e-mail de uma vez.** É assim que o código 9
   vira job verde e silencioso.
@@ -268,18 +310,39 @@ Foram acrescentados às duas listas, `push` e `pull_request`, em 27/11/2026
 
 ## O relógio da rotina
 
-Quatro tempos, e confundi-los custou três correções seguidas:
+Cinco tempos, e confundi-los custou quatro correções seguidas:
 
 | tempo | quem controla | valor |
 | --- | --- | --- |
 | disparo do cron | nós | o que está no `schedule` |
-| fila do Actions | ninguém | 2 h 58 a 8 h 48 (mediana 4,85 h, n=19) |
+| fila do Actions | ninguém | **depende do regime** — ver abaixo |
+| janela de publicação | nós | 08:00–13:00 UTC (`JANELA_PUBLICACAO`) |
 | fim do after-market | a B3 | fechamento + 1 h = 21:00 UTC |
 | consolidação da fonte | o Yahoo | **não se observa daqui**; medido errado até +6 h |
 
-As duas primeiras linhas dizem que **o cron não marca quando a rotina roda,
+A segunda linha dizia "2 h 58 a 8 h 48 (mediana 4,85 h, n=19)" e esse número
+**foi aplicado errado**. Ele foi medido entre 24/10 e 27/11, quando havia **um**
+cron por dia (`47 21 * * 1-5`); remedido sobre as 24 rodadas daquele regime dá
+mínimo 2,97 h, p25 3,70 h, mediana 4,75 h, p75 6,00 h, máximo 7,78 h. Com três
+e quatro crons por dia o comportamento é outro — o melhor atraso de cada dia:
+
+| dia | 02/12 | 03/12 | 04/12 | 05/12 | 08/12 | 09/12 | 10/12 | 11/12 | 12/12 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| fila | 0,09 h | 1,94 h | 0,65 h | 2,63 h | 5,14 h | 6,79 h | 8,71 h | 10,10 h | 10,13 h |
+
+Isso não é ruído em torno de uma mediana estável, é **tendência** — e ela piorou
+quase monotonicamente desde que a grade ganhou disparos. Correlação, não causa
+provada; mas é motivo suficiente para não inflar a grade.
+
+**Disparar atrasado e não disparar são falhas diferentes.** Em 12/12 três dos
+quatro disparos **não ocorreram** — nenhum horário conserta isso, e nenhuma
+medição de fila o prevê. `schedule` no GitHub Actions não tem compromisso de
+entrega.
+
+A primeira e a segunda linha dizem que **o cron não marca quando a rotina roda,
 marca quando ela entra na fila**. As duas últimas dizem que estar fora do
-pregão não é o mesmo que o dado estar pronto.
+pregão não é o mesmo que o dado estar pronto. E a do meio é a única que vale
+num dia sem pregão.
 
 Sobre a quarta linha, um aviso de método: só se descobre que um valor estava
 errado quando o pregão é republicado por acaso. Dos 19 pregões republicados na

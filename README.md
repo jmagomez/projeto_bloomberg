@@ -36,19 +36,25 @@ projeto_bloomberg/
 Finance (preço e proventos), busca o Ibovespa (`^BVSP`) para a comparação,
 calcula os indicadores e escreve `data.js`. O GitHub Actions roda a rotina
 **na manhã seguinte ao pregão**, commita o `data.js` e envia **um** e-mail com
-o resumo. São quatro tentativas — crons às 02:23, 04:11, 05:41 e 06:53 UTC, de
-terça a sábado —, e só a primeira que encontra o dado pronto publica: as
-outras acham o pregão já publicado e não fazem nada.
+o resumo. São três tentativas — crons às 22:42 UTC de segunda a sexta e às
+03:27 e 08:12 UTC de terça a sábado —, e só a primeira que encontra o dado
+pronto publica: as outras acham o pregão já publicado e não fazem nada.
 
-Quatro tentativas, e não uma, porque a fila do GitHub Actions atrasa de 2 h 58
-a 8 h 48 neste repositório. O cron não marca quando a rotina roda; marca
-quando ela entra na fila. Os minutos fora de `:00` e `:30` são deliberados:
-são os horários mais disputados.
+Três tentativas, e não uma, porque a execução é **disparo mais fila do GitHub
+Actions**, e a fila não se controla: já foi de 5 minutos e já foi de 10 horas
+neste repositório. O cron não marca quando a rotina roda; marca quando ela
+entra na fila. Os minutos fora de `:00` e `:30` são deliberados: são os
+horários mais disputados.
+
+Com essa grade, e sob os atrasos já medidos, **o e-mail chega entre 05:12 e
+09:09 de Brasília** — sempre antes da abertura da B3. Não há como fixar a hora
+exata; o que há é o intervalo garantido, mais a trava que impede o e-mail de
+sair fora dele (ver *Três travas, não duas*).
 
 ### Por que várias tentativas, se em outubro foram removidas
 
 A grade teve três horários até 23/10/2026 — 18:47, 20:47 e sábado às 08:13 —,
-eles foram removidos, e agora são quatro de novo. Isso **não** é andar em
+eles foram removidos, e agora são três de novo. Isso **não** é andar em
 círculo: o que mudou no meio foi o código, e é ele que torna a repetição
 barata hoje e cara naquela época. Vale reconstruir o raciocínio, porque a
 tentação de "simplificar para uma rodada só" volta.
@@ -90,10 +96,18 @@ medições posteriores obrigaram a voltar a repetir:
 - a fila do Actions atrasou **8 h 48** em 28/11, e a rodada única executou
   dentro do pregão, sem publicar nada;
 - a fonte ainda mexe na barra horas depois do fechamento, o que estreita a
-  janela segura para cinco horas por dia (ver *Duas travas, não uma*).
+  janela segura para cinco horas por dia (ver *Três travas, não duas*).
 
-Com uma janela de cinco horas e uma fila que varia seis, uma tentativa só é
+Com uma janela de cinco horas e uma fila que varia dez, uma tentativa só é
 aposta. Para recuperar na hora, o disparo manual continua na aba Actions.
+
+A grade chegou a ter quatro horários (02:23, 04:11, 05:41 e 06:53) e voltou a
+três em 12/12/2026, por duas razões medidas. A primeira: aqueles quatro cobriam
+fila de 2,90 h a 17,45 h, e **fila curta ficava descoberta** — em quatro dos
+nove dias medidos em dezembro o melhor atraso do dia foi menor que 2,63 h, e
+nesses dias a grade inteira erraria a janela. A segunda: o atraso piorou quase
+monotonicamente desde que a grade ganhou disparos (0,09 h em 02/12 a 10,13 h em
+12/12). É correlação, não causa provada, mas inflar a grade não é resposta.
 
 ### Fonte atrasada não é rotina quebrada
 
@@ -289,11 +303,12 @@ mede. Mas mercado também muda, e daqui não dá para separar as duas coisas. O
 que está medido é a cobertura; o beta fica registrado como coincidente, não
 como explicado.
 
-### Duas travas, não uma
+### Três travas, não duas
 
-A rotina só escreve quando **as duas** deixam, e elas respondem perguntas
-diferentes. A distinção não é acadêmica: confundi-las mandou dois e-mails com
-fechamentos diferentes para o mesmo pregão.
+A rotina só escreve quando **as três** deixam, e elas respondem perguntas
+diferentes. A distinção não é acadêmica: confundir as duas primeiras mandou
+dois e-mails com fechamentos diferentes para o mesmo pregão, e a falta da
+terceira mandou um e-mail às 14:00 de Brasília.
 
 **`pregao_em_curso` — "o dia ainda está em movimento?"** Lê
 `currentTradingPeriod` da própria resposta da fonte e considera o dia aberto
@@ -304,6 +319,10 @@ durante o pregão regular mais uma hora, que cobre o after-market da B3 (até
 **`fechamento_consolidado` — "a fonte já terminou de fechar o dia?"** Mede
 12 horas contra `regularMarketTime`. Existe porque a primeira não basta: o
 Yahoo publica a barra diária **antes** de incorporar o leilão de fechamento.
+
+**`dentro_da_janela` — "que horas são aqui?"** Compara o relógio UTC contra
+`JANELA_PUBLICACAO` (08:00–13:00 UTC = 05:00–10:00 BRT). Existe porque as duas
+primeiras **dependem de haver pregão**, e no sábado e no feriado não há.
 
 #### O incidente de 10/12/2026
 
@@ -328,26 +347,54 @@ repositório, 2 mudaram de fechamento — entre os publicados uma única vez nã
 há como saber. A taxa real é desconhecida e maior que 2/19, o que é razão a
 mais para a margem larga.
 
+#### O incidente de 12/12/2026
+
+Dos quatro disparos daquele sábado o GitHub executou **um**: o das 06:53, às
+17:00 UTC, 10 h 08 depois. Os outros três não dispararam — que é falha
+diferente de disparar atrasado, e que nenhum horário de cron conserta.
+
+A rodada que sobrou encontrou as duas travas satisfeitas: sem pregão no
+sábado, `pregao_em_curso` não tinha o que barrar, e a barra de sexta já havia
+consolidado havia muito. Publicou. **O e-mail chegou às 14:00 de Brasília** —
+sobre um pregão de sexta, com a B3 reabrindo na segunda. Num dia útil o mesmo
+atraso teria caído dentro do pregão seguinte e a rodada sairia em silêncio pelo
+código 9; foi o sábado que expôs o flanco.
+
+A correção é a terceira trava, e ela tem preço: **quando toda a grade erra a
+janela, o pregão não vai por e-mail naquele dia.** O fechamento entra na série
+na publicação seguinte, mas o e-mail daquele dia falará de outro pregão. É
+e-mail na hora certa ou e-mail nenhum — troca assumida de propósito, depois de
+o e-mail fora de hora ter sido o defeito relatado.
+
 #### A janela que sobra
 
-As duas travas recortam cinco horas por dia em que publicar é seguro:
+As travas recortam cinco horas por dia em que publicar é seguro:
 
 | | |
 | --- | --- |
-| antes de **08:00 UTC** | a barra ainda pode mudar — a consolidação segura |
+| antes de **08:00 UTC** | a barra ainda pode mudar — a consolidação segura — e o e-mail chegaria de madrugada |
 | **08:00–13:00 UTC** | janela útil |
-| depois de **13:00 UTC** | o pregão seguinte abriu — `pregao_em_curso` segura |
+| depois de **13:00 UTC** | o pregão seguinte abriu (10:00 BRT) |
 
-Nenhum cron cai lá dentro com certeza, dada a fila. Daí as quatro tentativas,
-escalonadas para que cada uma tenha uma fatia diferente da sua janela de
-execução dentro do alvo:
+Nenhum cron cai lá dentro com certeza, dada a fila. Então a grade não escolhe
+horário: escolhe, para cada cron, **que faixa de fila ele converte em execução
+dentro da janela**. Três crons espaçados de 4 h 45 cobrem de 0 a 14 h 18 de
+fila sem buraco, com 15 min de sobreposição em cada emenda:
 
-| cron | executa (UTC) | dentro de 08:00–13:00 |
-| --- | --- | --- |
-| 02:23 | 05:21–11:11 | 55% |
-| 04:11 | 07:09–12:59 | 86% |
-| 05:41 | 08:39–14:29 | 75% |
-| 06:53 | 09:51–15:41 | 54% |
+| cron (UTC) | dias | cobre fila de | e-mail sai entre |
+| --- | --- | --- | --- |
+| 22:42 | seg–sex | 9,30 h a 14,30 h | 05:00–10:00 BRT |
+| 03:27 | ter–sáb | 4,55 h a 9,55 h | 05:00–10:00 BRT |
+| 08:12 | ter–sáb | 0,00 h a 4,80 h | 05:00–10:00 BRT |
+
+`tests/test_grade_de_crons.py` lê o YAML do workflow e refaz essa conta — a
+grade não muda sem a aritmética fechar.
+
+Sob os nove atrasos diários medidos em dezembro, isto é onde o e-mail cairia:
+
+| fila medida | 0,09 h | 0,65 h | 1,94 h | 2,63 h | 5,14 h | 6,79 h | 8,71 h | 10,10 h | 10,13 h |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| e-mail (BRT) | 05:17 | 05:51 | 07:08 | 07:49 | 05:35 | 07:14 | 09:09 | 05:48 | 05:49 |
 
 Quem cai fora sai por `SAIDA_PREGAO_EM_CURSO` (9) **antes de escrever qualquer
 coisa**. A saída 9 não é falha: o workflow pula o commit e os e-mails e termina
@@ -479,8 +526,13 @@ ou a fonte ainda deve o pregão que acabou de fechar e a rotina aguarda a
 próxima rodada) · `2` a fonte deve um pregão e o dashboard **está parado atrás
 dele há mais de uma rodada** — nada foi escrito · `3` fonte indisponível · `9` a
 bolsa ainda estava operando, **ou o pregão fechou há menos de 12 h e a fonte
-ainda pode mexer na barra**, e a rotina desistiu sem escrever nada (rodar de
-novo mais tarde, ou `FORCAR_PREGAO_ABERTO=1` para publicar mesmo assim).
+ainda pode mexer na barra**, **ou a execução caiu fora da janela de 08:00–13:00
+UTC**, e a rotina desistiu sem escrever nada (rodar de novo mais tarde, ou
+`FORCAR_PREGAO_ABERTO=1` para publicar mesmo assim).
+
+Rodando à mão fora da janela — à tarde, por exemplo — a saída será `9` e nada
+será escrito. É esperado: a trava de janela não distingue rodada agendada de
+rodada manual, e é `FORCAR_PREGAO_ABERTO=1` que a dispensa.
 
 Nos casos de saída `0` em que nada foi escrito, o workflow não commita e não
 manda e-mail. O e-mail do pregão só sai quando o `data.js` de fato mudou — uma
@@ -508,14 +560,18 @@ manchete nova para um pregão fora da janela publicada versiona o
 
 ```bash
 pip install -r requirements-dev.txt
-pytest        # 212 testes, nenhum acessa a rede
+pytest        # 230 testes, nenhum acessa a rede
 ruff check .
 ```
 
-Dez deles cobrem as duas travas de publicação, incluindo os dois incidentes de
+Dez deles cobrem as duas travas de fonte, incluindo os dois incidentes de
 fechamento não consolidado (25/09 e 10/12 de 2026) como regressão. Outros
 quatorze cobrem o painel rarefeito de 25/10 — a repetição no desenho, a
-medida de cobertura da origem e a supressão que avisa sem falhar.
+medida de cobertura da origem e a supressão que avisa sem falhar. Os dezoito
+mais recentes cobrem a trava de janela e a aritmética da grade de crons, com o
+e-mail das 14:00 de 12/12 como regressão: `tests/test_grade_de_crons.py` lê o
+YAML do workflow e refaz a conta de cobertura de fila, de modo que mexer na
+grade sem fechar a aritmética derruba o CI.
 
 ## Estrutura do `data.js`
 

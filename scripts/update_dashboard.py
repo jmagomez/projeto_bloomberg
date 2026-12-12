@@ -36,13 +36,21 @@ escrever nada. Isso não é redundância do cron: o horário do disparo não est
 o nosso controle (fila do Actions, disparo manual), e publicar no meio do dia
 significaria mandar por e-mail um "fechamento" que ainda vai mudar.
 
-**E só publica o pregão que a fonte já consolidou.** São duas travas, e elas
-respondem perguntas diferentes: ``operando`` pergunta se o dia ainda está em
-movimento; ``consolidado`` pergunta se o Yahoo já terminou de fechar a barra.
+**E só publica o pregão que a fonte já consolidou.** Esta é a segunda de três
+travas, e cada uma responde a uma pergunta diferente: ``operando`` pergunta se
+o dia ainda está em movimento; ``consolidado`` pergunta se o Yahoo já terminou
+de fechar a barra.
 Em 10/12/2026 a primeira estava satisfeita e a segunda não existia — o pregão
 foi publicado às 21:19 UTC a R$ 41,66 e republicado às 01:32 a R$ 41,42, porque
 o leilão de fechamento entrou na barra depois. Dois e-mails, dois fechamentos,
 o mesmo pregão. Ver ``yahoo_chart.fechamento_consolidado``.
+
+**E só publica dentro da janela da manhã.** A terceira trava não pergunta nada
+sobre a fonte: pergunta que horas são. As duas primeiras dependem de haver
+pregão, e no sábado não há — em 12/12/2026 a única rodada que o GitHub chegou a
+executar saiu com 10 h 08 de fila, às 17:00 UTC, não encontrou pregão algum
+para barrá-la e mandou o e-mail às 14:00 de Brasília. ``dentro_da_janela``
+fecha esse flanco comparando o relógio contra ``JANELA_PUBLICACAO``.
 """
 
 from __future__ import annotations
@@ -82,6 +90,28 @@ VALORES_VERDADEIROS = {"1", "true", "sim", "yes", "on"}
 # e o workflow o trata à parte — senão a desistência dispararia o e-mail de erro
 # todo dia, que é a forma mais rápida de treinar alguém a ignorar o alarme.
 SAIDA_PREGAO_EM_CURSO = 9
+
+# Janela de publicação, em segundos do dia UTC. É a terceira trava, e ela não
+# pergunta nada sobre a fonte: pergunta que horas são aqui.
+#
+# As outras duas travas dependem do pregão. Quando não há pregão nenhum — no
+# sábado, no feriado —, ``operando`` é falso o dia inteiro e nada segura uma
+# rodada que chegou tarde. Foi exatamente isso em 12/12/2026: dos quatro
+# disparos do dia o GitHub só executou um, com 10 h 08 de fila, às 17:00 UTC.
+# Era sábado; não havia pregão para `pregao_em_curso` barrar; a rodada publicou
+# e o e-mail chegou às 14:00 de Brasília. Num dia útil o mesmo atraso teria
+# caído dentro do pregão seguinte e saído pelo código 9, em silêncio.
+#
+# O teto das 13:00 UTC é a abertura da B3 (10:00 BRT): publicar depois disso é
+# anunciar a véspera com o dia novo já correndo. O piso das 08:00 UTC (05:00
+# BRT) não existe para proteger o dado — disso cuida a trava de consolidação —,
+# existe para o e-mail não chegar de madrugada.
+#
+# Note o que a trava custa: quando toda a grade de crons erra a janela, o
+# pregão não é publicado nesse dia e espera o seguinte. É uma troca deliberada
+# — e-mail certo na hora certa, ou nenhum e-mail — tomada depois de o e-mail
+# fora de hora ter sido o defeito relatado. `FORCAR_PREGAO_ABERTO` dispensa.
+JANELA_PUBLICACAO = (8 * 3600, 13 * 3600)
 
 # Campos que a própria rotina carimba com a hora de execução. Entram no data.js
 # como procedência, mas não dizem nada sobre o mercado — e é por isso que eles
@@ -865,6 +895,20 @@ def trava_dispensada() -> bool:
     return (os.environ.get(VAR_FORCAR) or "").strip().lower() in VALORES_VERDADEIROS
 
 
+def dentro_da_janela(agora: datetime | None = None) -> bool:
+    """A hora de execução cai na janela em que publicar faz sentido?
+
+    Compara o relógio UTC contra ``JANELA_PUBLICACAO``, inclusive nos dois
+    extremos. Não olha a fonte, não olha o dia da semana: é a única trava que
+    funciona no sábado e no feriado, quando não existe pregão para barrar
+    ninguém. Ver o comentário de ``JANELA_PUBLICACAO``.
+    """
+    agora = agora or datetime.now(UTC)
+    segundos = agora.hour * 3600 + agora.minute * 60 + agora.second
+    piso, teto = JANELA_PUBLICACAO
+    return piso <= segundos <= teto
+
+
 def main() -> int:
     try:
         linhas, proventos, estado, avisos = busca_serie_diaria(SYMBOL, PERIOD1)
@@ -954,6 +998,29 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
+
+    # Terceira trava: que horas são aqui. Vem depois das checagens de fonte, de
+    # propósito — fonte devendo pregão continua virando aviso ou código 2 na
+    # tentativa final, mesmo que ela chegue fora de hora, porque calar o alarme
+    # sobre a fonte é o defeito que as rodadas #111 e #113 expuseram. O que a
+    # janela barra é publicar, e por isso ela fica antes das coletas auxiliares
+    # e de qualquer escrita.
+    if not dentro_da_janela():
+        piso, teto = JANELA_PUBLICACAO
+        if not trava_dispensada():
+            print(
+                f"::notice::Fora da janela de publicação ({piso // 3600:02d}:00–"
+                f"{teto // 3600:02d}:00 UTC, isto é {piso // 3600 - 3:02d}:00–"
+                f"{teto // 3600 - 3:02d}:00 em Brasília): são "
+                f"{datetime.now(UTC).strftime('%H:%M')} UTC. Publicar agora poria o "
+                "e-mail de madrugada ou com o pregão seguinte já correndo. Nada foi "
+                "escrito; o próximo disparo da grade resolve."
+            )
+            return SAIDA_PREGAO_EM_CURSO
+        print(
+            f"[update] aviso: fora da janela de publicação, mas {VAR_FORCAR} foi "
+            "definida — publicando mesmo assim."
+        )
 
     referencia = busca_fechamentos(SYMBOL_REF, PERIOD1)
     if not referencia:

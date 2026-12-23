@@ -189,3 +189,31 @@ def test_por_pregao_limita_a_janela_recente():
     datas = [f"2026-0{m}-0{d}" for m in (7, 8) for d in (1, 2, 3)]
     acervo = [nt._normaliza(item(link="antigo", ts=TS - 60 * 86400))]
     assert nt.por_pregao(acervo, datas, pregoes=2) == {}
+
+
+def test_queda_da_fonte_aparece_no_log(monkeypatch, capsys):
+    """Fonte fora do ar não derruba o painel, mas também não passa em silêncio."""
+
+    def cai(*_a, **_k):
+        raise nt.requests.ConnectionError("sem rota")
+
+    monkeypatch.setattr(nt.requests, "get", cai)
+    assert nt.busca_manchetes() == []
+    saida = capsys.readouterr().out
+    assert saida.count("::warning::") == len(nt.CONSULTAS)
+    assert "sem rota" in saida
+
+
+def test_fonte_viva_sem_noticia_nova_se_distingue_da_queda(monkeypatch, capsys):
+    class Resposta:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"news": []}
+
+    monkeypatch.setattr(nt.requests, "get", lambda *a, **k: Resposta())
+    assert nt.busca_manchetes() == []
+    saida = capsys.readouterr().out
+    assert "::warning::" not in saida
+    assert "0 devolvidas, 0 aceitas" in saida

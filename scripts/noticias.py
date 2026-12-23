@@ -152,9 +152,15 @@ def busca_manchetes() -> list[dict]:
 
     O dashboard não pode parar de publicar cotação porque um feed de notícia
     saiu do ar.
+
+    Não levantar não é o mesmo que calar: cada consulta diz no log quantas
+    manchetes a fonte devolveu e quantas passaram na peneira. Sem isso, "sem
+    notícia nova" e "o endpoint caiu" eram o mesmo silêncio — o acervo parou em
+    17/12/2026 por dias e o log não dizia qual dos dois era.
     """
     encontradas: dict[str, dict] = {}
     for consulta in CONSULTAS:
+        erros: list[str] = []
         for host in HOSTS:
             try:
                 resp = requests.get(
@@ -165,15 +171,21 @@ def busca_manchetes() -> list[dict]:
                 )
                 resp.raise_for_status()
                 itens = resp.json().get("news") or []
-            except (requests.RequestException, ValueError):
+            except (requests.RequestException, ValueError) as exc:
+                erros.append(f"{host}: {type(exc).__name__}: {str(exc)[:120]}")
                 continue
+            aceitas = 0
             for item in itens:
                 if not _relevante(item):
                     continue
                 normalizada = _normaliza(item)
                 if normalizada:
                     encontradas[normalizada["link"]] = normalizada
+                    aceitas += 1
+            print(f"[noticias] '{consulta}': {len(itens)} devolvidas, {aceitas} aceitas")
             break  # um host respondeu; não precisa do outro para esta consulta
+        else:
+            print(f"::warning::[noticias] '{consulta}': nenhum host respondeu ({'; '.join(erros)})")
     return sorted(encontradas.values(), key=lambda x: x["ts"], reverse=True)
 
 

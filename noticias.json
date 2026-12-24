@@ -1,5 +1,37 @@
 [
  {
+  "d": "2026-12-24",
+  "hora": "04:45",
+  "titulo": "Petrobras and EDF to develop 167.4MW wind farm in Brazil",
+  "veiculo": "Power Technology",
+  "link": "https://finance.yahoo.com/news/petrobras-edf-develop-167-4mw-074514408.html",
+  "ts": 1798098314
+ },
+ {
+  "d": "2026-12-23",
+  "hora": "19:40",
+  "titulo": "Petrobras, EDF Power to Build Wind Power Plant in Brazil",
+  "veiculo": "MT Newswires",
+  "link": "https://finance.yahoo.com/energy/articles/petrobras-edf-power-build-wind-224022244.html",
+  "ts": 1798065622
+ },
+ {
+  "d": "2026-12-23",
+  "hora": "15:59",
+  "titulo": "Global LNG Demand and Petrobras 22-Year Supply Agreement Lifted Cheniere Energy (LNG)",
+  "veiculo": "Insider Monkey",
+  "link": "https://finance.yahoo.com/energy/articles/global-lng-demand-petrobras-22-185900196.html",
+  "ts": 1798052340
+ },
+ {
+  "d": "2026-12-23",
+  "hora": "10:43",
+  "titulo": "Petrobras Acquires Remaining 50% Stake in Offshore Brazil Assets, Signs Deal to Construct P-88 FPSO Unit",
+  "veiculo": "MT Newswires",
+  "link": "https://finance.yahoo.com/energy/articles/petrobras-acquires-remaining-50-stake-134312957.html",
+  "ts": 1798033392
+ },
+ {
   "d": "2026-12-17",
   "hora": "19:13",
   "titulo": "Petrobras Stock And 2 Latin American Oil Producers Back In Focus",

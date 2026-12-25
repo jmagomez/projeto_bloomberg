@@ -696,7 +696,12 @@ def blocos_analiticos(
             "cambio": SYMBOL_CAMBIO,
             "janela": an.JANELA_MOVEL,
         }
-        ultimo_dia = max(set(brent) & set(cambio), default=None)
+        # Ancorado no último pregão da PETR4, não no último dia do Brent. Em
+        # 25/12/2026 a B3 estava fechada e o Brent não: só estes números
+        # mudaram, o data.js foi reescrito e o e-mail do pregão de 23/12 saiu
+        # de novo. De manhã, a barra mais nova do Brent ainda nem fechou.
+        comuns = set(brent) & set(cambio)
+        ultimo_dia = max((d for d in comuns if d <= datas_diarias[-1]), default=None)
         if ultimo_dia:
             resumo["brent_usd"] = round(brent[ultimo_dia], 2)
             resumo["brent_brl"] = round(brent_brl[ultimo_dia], 2)

@@ -605,6 +605,17 @@ def test_mesmo_conteudo_enxerga_manchete_nova():
     assert not ud.mesmo_conteudo(b, a)
 
 
+def test_brent_de_feriado_da_b3_nao_muda_a_publicacao():
+    """25/12/2026: B3 fechada desde 23/12, Brent aberto em 24/12. O e-mail do
+    mesmo pregão saiu duas vezes porque o Brent do resumo era o de 24/12."""
+    linhas, ref, brent, cambio = _serie_longa()
+    antes = ud.monta_payload(linhas, {}, ref, None, {"ref": ref, "brent": brent, "cambio": cambio})
+    brent, cambio = {**brent, "2099-12-24": 90.8}, {**cambio, "2099-12-24": 5.6}
+    depois = ud.monta_payload(linhas, {}, ref, None, {"ref": ref, "brent": brent, "cambio": cambio})
+    assert depois["stats"]["brent_data"] <= depois["stats"]["last_date"]
+    assert ud.mesmo_conteudo(depois, antes)
+
+
 def test_mesmo_conteudo_sem_publicacao_anterior():
     a = ud.monta_payload([dict(p) for p in SERIE], {})
     assert not ud.mesmo_conteudo(a, None)

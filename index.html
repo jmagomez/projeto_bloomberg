@@ -111,6 +111,13 @@
   table.attrib td:first-child { text-align:left; color:var(--text); }
   table.attrib tr.total td { border-top:1px solid var(--border); border-bottom:0; font-weight:600; }
   table.attrib tr.residuo td:first-child { color:var(--long); }
+  @media (max-width:640px) {
+    /* Sem isto a tabela pede 432px e o celular encolhe a página inteira. A
+       coluna que sai é a barrinha: repete em desenho o número ao lado. */
+    table.attrib th { white-space:normal; font-size:.62rem; letter-spacing:0; }
+    table.attrib th, table.attrib td { padding:6px 4px; }
+    table.attrib th:last-child, table.attrib td:last-child { display:none; }
+  }
   /* triagem de pregões */
   .triagem { display:grid; gap:0; }
   .tri { border-bottom:1px solid var(--border); padding:12px 0; display:grid;
@@ -529,11 +536,12 @@ el('periodTxt').textContent =
   `${S.first_date} a ${S.last_date} · ${(S.days || 0).toLocaleString('pt-BR')} pregões · fonte: ${S.source}`;
 
 const hojeSP = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-const horaSP = Number(new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hour12: false }));
+const horaSP = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hourCycle: 'h23' }));
 
 function diasUteisEntre(inicioISO, fimISO) {
   // Conta dias de semana estritamente entre as duas datas (exclusivo dos dois
-  // extremos). Não conhece feriados da B3 — por isso o aviso fala em "pode".
+  // extremos). Não conhece feriados da B3 — por isso até 2 dias é informação,
+  // não alarme (ver staleBox).
   let n = 0;
   const d = new Date(inicioISO + 'T12:00:00Z');
   const fim = new Date(fimISO + 'T12:00:00Z');
@@ -546,13 +554,15 @@ function diasUteisEntre(inicioISO, fimISO) {
   return n;
 }
 
-let pregoesFaltando = 0;
-if (S.last_date && S.last_date < hojeSP) {
-  pregoesFaltando = diasUteisEntre(S.last_date, hojeSP);
-  const dowHoje = new Date(hojeSP + 'T12:00:00Z').getUTCDay();
-  // depois das 19:30 em Brasília o pregão do próprio dia já deveria estar nos dados
-  if (dowHoje !== 0 && dowHoje !== 6 && horaSP >= 19) pregoesFaltando++;
+// A rotina publica de manhã, até as 10h do dia seguinte ao pregão
+// (JANELA_PUBLICACAO em update_dashboard.py). Antes disso não falta nada: contar
+// o pregão a partir das 19h do próprio dia acendia o aviso toda noite.
+function pregoesEmFalta(ultimo, hoje, hora) {
+  const fim = new Date(hoje + 'T12:00:00Z');
+  if (hora < 10) fim.setUTCDate(fim.getUTCDate() - 1);
+  return diasUteisEntre(ultimo, fim.toISOString().slice(0, 10));
 }
+const pregoesFaltando = S.last_date ? pregoesEmFalta(S.last_date, hojeSP, horaSP) : 0;
 
 el('freshTxt').textContent = S.updated_utc
   ? `Última publicação em ${S.updated_utc} (UTC) · dados até o pregão de ${S.last_date}`
@@ -568,12 +578,19 @@ if (S.pending_session) {
     `<strong>Falta o pregão de ${S.pending_session}.</strong> A fonte informa que ele já fechou, ` +
     `mas não entregou os preços. O dashboard mostra os dados até <strong>${S.last_date}</strong>, ` +
     `que estão completos; o pregão pendente entra assim que a fonte o publicar.`;
-} else if (pregoesFaltando > 0) {
+} else if (pregoesFaltando > 0 && pregoesFaltando <= 2) {
+  // A B3 não fecha mais de 2 dias úteis seguidos (Carnaval, Natal, Ano-Novo).
+  // Até aí o mais provável é feriado, e alarme em todo feriado ensina a ignorar.
+  box.style.cssText = 'display:block;background:none;border-color:var(--border);color:var(--muted)';
+  box.innerHTML =
+    `Sem pregão novo desde ${S.last_date}: provável feriado na B3. ` +
+    `Se a bolsa abriu, a rotina não rodou; confira a aba Actions do repositório.`;
+} else if (pregoesFaltando > 2) {
   box.style.display = 'block';
   box.innerHTML =
-    `<strong>Possível defasagem.</strong> Os dados vão até o pregão de <strong>${S.last_date}</strong>, ` +
-    `mas desde então já houve ${pregoesFaltando} dia(s) útil(eis). Pode ser feriado na B3 — ` +
-    `ou a rotina de atualização pode não ter rodado. Confira a aba Actions do repositório.`;
+    `<strong>Dados defasados.</strong> Eles vão até o pregão de <strong>${S.last_date}</strong>, ` +
+    `e desde então houve ${pregoesFaltando} dias úteis, mais do que qualquer feriado da B3. ` +
+    `A rotina de atualização parou; confira a aba Actions do repositório.`;
 }
 
 // ===== cards =====

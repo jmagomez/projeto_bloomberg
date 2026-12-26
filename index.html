@@ -1384,7 +1384,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
       + `<br>3. <strong>Os horários não coincidem.</strong> Brent e câmbio negociam além do pregão da B3, então parte `
       + `do que o modelo atribui ao petróleo pode ter chegado ao papel só no dia seguinte, e vice-versa.`
       + (A.r2 < 0.6 ? `<br><br><strong>E uma sobre o poder do teste.</strong> Com R² de ${NUM2.format(A.r2)}, os dois `
-        + `fatores explicam menos de dois terços da variância diária da janela, e o desvio-padrão dos resíduos é de `
+        + `fatores explicam ${NUM1.format(A.r2 * 100)}% da variância diária da janela, e o desvio-padrão dos resíduos é de `
         + `${fmt(A.sigma_residuo_pct)} pp ao dia. Isso significa que só um resíduo acima de ${fmt(2 * A.sigma_residuo_pct)} pp `
         + `alcançaria 2σ: movimentos idiossincráticos menores que isso são indetectáveis por este modelo, e a ausência `
         + `de sinal aqui é evidência fraca de ausência de causa específica.` : '');

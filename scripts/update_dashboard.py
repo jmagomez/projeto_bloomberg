@@ -161,7 +161,12 @@ JANELA_DIARIA = 520
 def calendario_de_proventos(
     proventos: dict[str, float], primeira_data: str, ultima_data: str
 ) -> tuple[float, float, dict[str, float]]:
-    """(total no período, total em 12 meses, total por ano) dentro da janela."""
+    """(total no período, total em 12 meses, total por ano) dentro da janela.
+
+    A janela de 12 meses exclui o próprio aniversário, como ``analitica.yield_ttm``.
+    Com ``>=`` ela tinha 366 dias: em 23/12/2026 somou o provento de 23/12/2025 e o
+    cartão publicou 14,77% enquanto o gráfico, na mesma página, terminava em 12,45%.
+    """
     corte_12m = (datetime.strptime(ultima_data, "%Y-%m-%d") - timedelta(days=365)).strftime(
         "%Y-%m-%d"
     )
@@ -171,7 +176,7 @@ def calendario_de_proventos(
         if primeira_data <= data <= ultima_data:
             total += valor
             por_ano[data[:4]] = round(por_ano.get(data[:4], 0.0) + valor, 4)
-        if corte_12m <= data <= ultima_data:
+        if corte_12m < data <= ultima_data:
             ttm += valor
     return round(total, 4), round(ttm, 4), por_ano
 

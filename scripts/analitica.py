@@ -218,6 +218,25 @@ def indice_retorno_total(linhas: list[dict], proventos: dict[str, float]) -> dic
     return {"d": datas, "preco": preco, "total": total}
 
 
+def fechamentos_com_proventos(linhas: list[dict], proventos: dict[str, float]) -> dict[str, float]:
+    """Fechamentos em retorno total, sem arredondar, para as contas de retorno.
+
+    É a série que entra em toda comparação com o Ibovespa, que é um índice de
+    retorno total: a B3 soma os proventos dele de volta. Com o fechamento puro, a
+    queda mecânica do dia ex vira retorno do papel e cai no resíduo. Em 08/12/2026
+    a triagem publicou -1,82 desvio-padrão num dia em que o provento de R$ 1,21
+    respondia por 2,9 dos 3,8 pontos de queda.
+    """
+    saida: dict[str, float] = {}
+    for i, linha in enumerate(linhas):
+        if i == 0:
+            nivel = linha["c"]
+        else:
+            nivel *= (linha["c"] + proventos.get(linha["d"], 0.0)) / linhas[i - 1]["c"]
+        saida[linha["d"]] = nivel
+    return saida
+
+
 def yield_ttm(linhas: list[dict], proventos: dict[str, float]) -> dict:
     """Dividend yield dos últimos 12 meses, pregão a pregão.
 

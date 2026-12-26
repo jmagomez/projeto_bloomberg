@@ -455,6 +455,24 @@ def test_serie_de_atribuicao_isola_o_dia_do_choque():
     assert grandes[0]["residuo_pct"] == pytest.approx(6.0, abs=0.1)
 
 
+def test_dia_ex_provento_nao_vira_residuo():
+    """O preço cai só o provento: para o acionista, o retorno do dia é zero."""
+    linhas = [{"d": "2026-12-04", "c": 40.0}, {"d": "2026-12-07", "c": 42.0}]
+    linhas.append({"d": "2026-12-08", "c": 40.8})
+    total = an.fechamentos_com_proventos(linhas, {"2026-12-08": 1.2})
+    assert total["2026-12-04"] == 40.0
+    assert total["2026-12-08"] == pytest.approx(total["2026-12-07"]) == pytest.approx(42.0)
+
+
+def test_fechamentos_com_proventos_batem_com_o_indice_de_retorno_total():
+    linhas = [{"d": f"2026-01-{d:02d}", "c": 30 + d * 0.37} for d in range(5, 25)]
+    proventos = {"2026-01-12": 0.9, "2026-01-20": 0.4}
+    total = an.fechamentos_com_proventos(linhas, proventos)
+    indice = an.indice_retorno_total(linhas, proventos)["total"]
+    base = linhas[0]["c"]
+    assert [round(v / base * 100, 2) for v in total.values()] == pytest.approx(indice, abs=0.011)
+
+
 def test_serie_de_atribuicao_sem_historico_suficiente_volta_vazia():
     ativo, indice, comm = _series_para_atribuicao(n=50)
     assert an.atribuicao_serie(ativo, indice, comm, janela=120, quantos=10) == []

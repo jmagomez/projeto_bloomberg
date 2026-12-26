@@ -96,6 +96,26 @@ def test_proventos_no_periodo_e_em_12_meses():
     assert por_ano == {"2026": 2.5}
 
 
+def test_provento_do_aniversario_fica_fora_dos_12_meses():
+    # Pagador anual ex em 23/12: com o aniversário dentro, o yield dobraria.
+    proventos = {"2025-12-23": 0.9521, "2025-12-24": 0.1, "2026-12-22": 1.1873}
+    _, ttm, _ = ud.calendario_de_proventos(proventos, "2010-01-04", "2026-12-23")
+    assert ttm == pytest.approx(1.2873)
+
+
+def test_cartao_e_grafico_publicam_o_mesmo_yield():
+    import analitica as an
+
+    linhas = [
+        pregao("2024-12-02", 40, 41, 39, 40.0),
+        pregao("2025-12-23", 30, 31, 29, 30.0),
+        pregao("2026-12-23", 41, 42, 40, 41.04),
+    ]
+    proventos = {"2025-12-23": 0.9521, "2026-12-22": 1.1873}
+    cartao = ud.estatisticas(linhas, proventos)["div_yield_ttm_pct"]
+    assert cartao == an.yield_ttm(linhas, proventos)["y"][-1] == 2.89
+
+
 def test_dividend_yield_usa_o_ultimo_fechamento():
     stats = ud.estatisticas([dict(p) for p in SERIE], {"2026-08-11": 1.12})
     # 1.12 / 11.20 = 10%

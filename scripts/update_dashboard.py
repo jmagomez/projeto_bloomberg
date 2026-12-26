@@ -691,7 +691,7 @@ def blocos_analiticos(
             an.indice_base_100(fechamentos, datas_diarias),
             an.indice_base_100(brent_brl, datas_diarias),
         )
-        movel = an.estatisticas_moveis(fechamentos, brent_brl)
+        movel = an.estatisticas_moveis(com_proventos, brent_brl)
         d_mov, (corr, beta) = amostra_semanal(movel["d"], movel["corr"], movel["beta"])
         blocos["BRENT"] = {
             "d": idx_datas,

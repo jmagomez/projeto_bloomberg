@@ -96,6 +96,36 @@ def test_proventos_no_periodo_e_em_12_meses():
     assert por_ano == {"2026": 2.5}
 
 
+def test_triagem_nao_acusa_o_dia_ex_provento():
+    """O papel anda com o índice e cai o provento: não há nada a explicar."""
+    import math
+    import random
+    from datetime import date, timedelta
+
+    rng = random.Random(7)
+    linhas, indice, brent, cambio = [], {}, {}, {}
+    c, i, b, dia = 40.0, 100_000.0, 80.0, date(2026, 1, 5)
+    proventos = {}
+    for k in range(170):
+        ri, rb, ruido = rng.gauss(0, 0.01), rng.gauss(0, 0.02), rng.gauss(0, 0.003)
+        prov = 1.5 if k == 160 else 0.0
+        d = (dia + timedelta(days=k)).isoformat()
+        i, b = i * math.exp(ri), b * math.exp(rb)
+        c = c * math.exp(0.8 * ri + 0.2 * rb + ruido) - prov
+        if prov:
+            proventos[d] = prov
+        linhas.append(pregao(d, c, c * 1.01, c * 0.99, c))
+        indice[d], brent[d], cambio[d] = i, b, 5.0
+    blocos, _ = ud.blocos_analiticos(
+        linhas, proventos, {"ref": indice, "brent": brent, "cambio": cambio}
+    )
+    dia_ex = next(s for s in blocos["SESSOES"] if s["prov"])
+    assert dia_ex["prov"] == 1.5
+    assert dia_ex["var"] < -2.5  # a cotação caiu de fato
+    assert abs(dia_ex["z"]) < 2.5  # e o resíduo não atribui isso à companhia
+    assert abs(dia_ex["res"]) < 1
+
+
 def test_provento_do_aniversario_fica_fora_dos_12_meses():
     # Pagador anual ex em 23/12: com o aniversário dentro, o yield dobraria.
     proventos = {"2025-12-23": 0.9521, "2025-12-24": 0.1, "2026-12-22": 1.1873}

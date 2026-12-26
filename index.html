@@ -510,6 +510,15 @@ const fmt1 = n => NUM1.format(Number(n));
 const NUM3 = new Intl.NumberFormat('pt-BR', {minimumFractionDigits:3, maximumFractionDigits:3});
 const fmtSigned = n => (Number(n) >= 0 ? '+' : '') + NUM2.format(Number(n));
 const el = id => document.getElementById(id);
+// Título, veículo e link de manchete vêm de terceiro: entram como texto, nunca
+// como marcação, e só endereço http(s) vira link.
+const esc = t => String(t ?? '').replace(/[&<>"']/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const liNoticia = i => {
+  const titulo = /^https?:\/\//i.test(i.u)
+    ? `<a href="${esc(i.u)}" target="_blank" rel="noopener noreferrer">${esc(i.t)}</a>` : esc(i.t);
+  return `<li><time>${esc(i.h)}</time><span>${titulo} <em>· ${esc(i.v)}</em></span></li>`;
+};
 
 // ===== compatibilidade: caso o data.js ainda não tenha sido regerado com os
 // campos novos, caímos de volta no que existir. =====
@@ -1394,7 +1403,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
   const itens = X.noticias || [];
   el('sessaoNoticias').innerHTML = itens.length
     ? `<div class="sessao"><ul>` + itens.map(i =>
-        `<li><time>${i.h}</time><span><a href="${i.u}" target="_blank" rel="noopener noreferrer">${i.t}</a> <em>· ${i.v}</em></span></li>`
+        liNoticia(i)
       ).join('') + '</ul></div>'
     : `<p class="empty-msg" style="padding:6px 0;text-align:left">Nenhuma manchete guardada para o pregão de ${X.d}. O acervo é montado uma rodada por vez e cobre a partir de quando a rotina passou a coletar.</p>`;
 })();
@@ -1448,7 +1457,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
     const noticias = s.n || [];
     const lista = noticias.length
       ? '<ul>' + noticias.map(i =>
-          `<li><time>${i.h}</time><span><a href="${i.u}" target="_blank" rel="noopener noreferrer">${i.t}</a> <em>· ${i.v}</em></span></li>`
+          liNoticia(i)
         ).join('') + '</ul>'
       : '<div class="sem">sem manchete guardada para este pregão</div>';
     return `<div class="tri">

@@ -1,6 +1,7 @@
 """Testes da coleta e do acervo de manchetes — sem rede."""
 
 import json
+from pathlib import Path
 
 import noticias as nt
 
@@ -168,26 +169,29 @@ def test_ida_e_volta_do_arquivo(tmp_path):
 
 def test_por_pregao_agrupa_so_em_datas_de_pregao():
     acervo = [
-        nt._normaliza(item(link="a", ts=TS)),  # 31/08, segunda
-        nt._normaliza(item(link="b", ts=TS - 2 * 86400)),  # 29/08, sábado
+        nt._normaliza(item(link="https://ex.com/a", ts=TS)),  # 31/08, segunda
+        nt._normaliza(item(link="https://ex.com/b", ts=TS - 2 * 86400)),  # 29/08, sábado
     ]
     agrupado = nt.por_pregao(acervo, ["2026-08-28", "2026-08-31"])
     assert set(agrupado) == {"2026-08-31"}  # sábado não é pregão: fica de fora
-    assert agrupado["2026-08-31"][0]["u"] == "a"
+    assert agrupado["2026-08-31"][0]["u"] == "https://ex.com/a"
 
 
 def test_por_pregao_ordena_do_mais_recente_no_dia():
     acervo = [
-        nt._normaliza(item(link="cedo", ts=TS - 3600)),
-        nt._normaliza(item(link="tarde", ts=TS)),
+        nt._normaliza(item(link="https://ex.com/cedo", ts=TS - 3600)),
+        nt._normaliza(item(link="https://ex.com/tarde", ts=TS)),
     ]
     agrupado = nt.por_pregao(acervo, ["2026-08-31"])
-    assert [x["u"] for x in agrupado["2026-08-31"]] == ["tarde", "cedo"]
+    assert [x["u"] for x in agrupado["2026-08-31"]] == [
+        "https://ex.com/tarde",
+        "https://ex.com/cedo",
+    ]
 
 
 def test_por_pregao_limita_a_janela_recente():
     datas = [f"2026-0{m}-0{d}" for m in (7, 8) for d in (1, 2, 3)]
-    acervo = [nt._normaliza(item(link="antigo", ts=TS - 60 * 86400))]
+    acervo = [nt._normaliza(item(link="https://ex.com/antigo", ts=TS - 60 * 86400))]
     assert nt.por_pregao(acervo, datas, pregoes=2) == {}
 
 
@@ -217,3 +221,18 @@ def test_fonte_viva_sem_noticia_nova_se_distingue_da_queda(monkeypatch, capsys):
     saida = capsys.readouterr().out
     assert "::warning::" not in saida
     assert "0 devolvidas, 0 aceitas" in saida
+
+
+def test_link_que_nao_e_http_e_recusado():
+    """O link vira <a href> no painel; "javascript:" ali seria código de terceiro."""
+    for ruim in ("javascript:alert(1)", "data:text/html,x", "//ex.com/1", "JAVASCRIPT:x"):
+        assert nt._normaliza(item(link=ruim)) is None, ruim
+    assert nt._normaliza(item(link="HTTPS://ex.com/1"))["link"] == "HTTPS://ex.com/1"
+
+
+def test_painel_escapa_a_manchete():
+    """Manchete com "<" quebrava a lista: título, veículo e link iam crus ao innerHTML."""
+    pagina = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
+    assert pagina.count("liNoticia(i)") == 2
+    for cru in ("${i.t}", "${i.u}", "${i.v}"):
+        assert cru not in pagina, cru

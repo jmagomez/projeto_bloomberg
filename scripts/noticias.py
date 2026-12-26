@@ -133,6 +133,9 @@ def _normaliza(item: dict) -> dict | None:
     quando = item.get("providerPublishTime")
     if not titulo or not link or not quando:
         return None
+    # O link vira <a href> no painel: "javascript:" ou "data:" ali seria código.
+    if not link.lower().startswith(("https://", "http://")):
+        return None
     try:
         instante = datetime.fromtimestamp(int(quando) + OFFSET_B3, tz=UTC)
     except (TypeError, ValueError, OSError):

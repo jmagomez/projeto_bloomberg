@@ -368,15 +368,15 @@
   </div>
 
     <div class="panel" data-sec="risco">
-    <h2>Métricas de risco ajustado ao retorno <span class="info" title="Calculadas sobre os retornos logarítmicos diários do período completo, taxa livre de risco = 0. Sharpe = retorno anual / vol anual; Sortino = retorno anual / downside deviation; Calmar = retorno anual / |max drawdown|; VaR histórico = percentil da distribuição de retornos.">&#x24D8;</span></h2>
+    <h2>Métricas de risco ajustado ao retorno <span class="info" title="Calculadas sobre os retornos logarítmicos diários totais (preço + provento na data-ex) da janela diária, com taxa livre de risco = 0. Sharpe = retorno anual / vol anual; Sortino = retorno anual / desvio dos retornos negativos em relação a zero, sobre todos os pregões; Calmar = retorno anual / |drawdown máximo| da janela; VaR histórico = percentil da distribuição de retornos.">&#x24D8;</span></h2>
     <dl class="metricas" id="riskMetrics">
       <div><dt>Sharpe (a.a.)</dt><dd id="sharpeVal">&#x2014;<span>retorno / vol</span></dd></div>
-      <div><dt>Sortino (a.a.)</dt><dd id="sortinoVal">&#x2014;<span>retorno / downside vol</span></dd></div>
+      <div><dt>Sortino (a.a.)</dt><dd id="sortinoVal">&#x2014;<span>retorno / desvio de baixa</span></dd></div>
       <div><dt>Calmar</dt><dd id="calmarVal">&#x2014;<span>retorno / max drawdown</span></dd></div>
       <div><dt>VaR 95% (1d)</dt><dd id="var95Val">&#x2014;<span>percentil 5 histórico</span></dd></div>
       <div><dt>VaR 99% (1d)</dt><dd id="var99Val">&#x2014;<span>percentil 1 histórico</span></dd></div>
     </dl>
-    <p class="nota">Sharpe e Sortino anualizados, taxa livre de risco = 0. VaR pelo método histórico sobre os retornos diários do período completo.</p>
+    <p class="nota"><span id="riskJanela"></span>Retorno total: os proventos entram na data-ex. A taxa livre de risco é zero, então Sharpe e Sortino não descontam a Selic: medem retorno por unidade de risco, não prêmio sobre a renda fixa. O VaR é a perda diária superada em 5% e em 1% dos pregões da janela.</p>
   </div>
 
 <div class="panel" data-sec="risco">
@@ -406,17 +406,17 @@
   </div>
 
     <div class="panel" data-sec="risco" id="capturePanel">
-    <h2>Up/Down Capture e Information Ratio vs <span id="captureRefNome">Ibovespa</span> <span class="info" title="Calculados sobre os retornos semanais alinhados. Up Capture: quanto a PETR4 captura do índice nas semanas positivas (&gt;100 = alavancagem). Down Capture: quanto captura nas semanas negativas (&lt;100 = proteção). IR = excess return anualizado ÷ Tracking Error. TE = vol anualizada do excesso de retorno semanal.">&#x24D8;</span></h2>
+    <h2>Up/Down Capture e Information Ratio vs <span id="captureRefNome">Ibovespa</span> <span class="info" title="Calculados sobre os retornos semanais alinhados, com os proventos da PETR4 somados na semana da data-ex, porque o Ibovespa já é um índice de retorno total. Up Capture: quanto a PETR4 captura do índice nas semanas positivas (&gt;100 = alavancagem). Down Capture: quanto captura nas semanas negativas (&lt;100 = proteção). IR = excess return anualizado ÷ Tracking Error. TE = vol anualizada do excesso de retorno semanal.">&#x24D8;</span></h2>
     <dl class="metricas" id="captureMetrics">
       <div><dt>Up Capture (%)</dt><dd id="upCaptureVal">&#x2014;<span>semanas + do índice</span></dd></div>
       <div><dt>Down Capture (%)</dt><dd id="downCaptureVal">&#x2014;<span>semanas &#x2212; do índice</span></dd></div>
-      <div><dt>Information Ratio</dt><dd id="infoRatioVal">&#x2014;<span>alpha / tracking error</span></dd></div>
+      <div><dt>Information Ratio</dt><dd id="infoRatioVal">&#x2014;<span>excesso de retorno / tracking error</span></dd></div>
       <div><dt>Tracking Error (a.a.)</dt><dd id="trackErrorVal">&#x2014;<span>% a.a.</span></dd></div>
     </dl>
     <div class="empty-msg" id="captureEmpty" style="display:none">Este data.js não traz a série do índice de referência.</div>
   </div>
   <div class="panel" data-sec="risco">
-    <h2>Sharpe móvel (252 pregões) <span class="info" title="Janela deslizante de 252 pregões de retornos logarítmicos diários, taxa livre de risco = 0. Mostra como o prêmio de risco ajustado evolui ao longo do tempo.">&#x24D8;</span></h2>
+    <h2>Sharpe móvel (252 pregões) <span class="info" title="Janela deslizante de 252 pregões de retornos logarítmicos diários totais (preço + provento na data-ex), taxa livre de risco = 0. Mostra como o retorno por unidade de risco evolui ao longo do tempo.">&#x24D8;</span></h2>
     <div class="chart-box h-sm"><canvas id="rollingSharpeChart"></canvas></div>
     <div class="empty-msg" id="rollingSharpeEmpty" style="display:none">Este data.js ainda não traz a série diária.</div>
   </div>
@@ -510,6 +510,15 @@ const fmt1 = n => NUM1.format(Number(n));
 const NUM3 = new Intl.NumberFormat('pt-BR', {minimumFractionDigits:3, maximumFractionDigits:3});
 const fmtSigned = n => (Number(n) >= 0 ? '+' : '') + NUM2.format(Number(n));
 const el = id => document.getElementById(id);
+if (!SEM_CHART) Chart.defaults.locale = 'pt-BR';
+// O data.js guarda datas em ISO (é nelas que as contas são feitas); a tela mostra
+// dd/mm/aaaa. Texto que não começa com data passa como veio.
+const dBr = t => String(t ?? '—').replace(/^(\d{4})-(\d{2})-(\d{2})/, '$3/$2/$1');
+// Estes blocos usam a data só como rótulo de eixo, então a troca é feita uma vez.
+for (const [bloco, ...campos] of [[W, 'd'], [D, 'd'], [P.BRENT, 'd', 'md'], [P.PARES, 'd'],
+                                  [P.TR, 'd', 'yd'], [P.RISCO, 'd', 'md']]) {
+  for (const k of campos) if (bloco && bloco[k]) bloco[k] = bloco[k].map(dBr);
+}
 // Título, veículo e link de manchete vêm de terceiro: entram como texto, nunca
 // como marcação, e só endereço http(s) vira link.
 const esc = t => String(t ?? '').replace(/[&<>"']/g,
@@ -542,7 +551,7 @@ const hasDayChange = typeof S.day_change_pct === 'number';
 // "os dados estão velhos?" é a contagem abaixo, que compara S.last_date com
 // hoje e não depende do carimbo.
 el('periodTxt').textContent =
-  `${S.first_date} a ${S.last_date} · ${(S.days || 0).toLocaleString('pt-BR')} pregões · fonte: ${S.source}`;
+  `${dBr(S.first_date)} a ${dBr(S.last_date)} · ${(S.days || 0).toLocaleString('pt-BR')} pregões · fonte: ${S.source}`;
 
 const hojeSP = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 const horaSP = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hourCycle: 'h23' }));
@@ -574,8 +583,8 @@ function pregoesEmFalta(ultimo, hoje, hora) {
 const pregoesFaltando = S.last_date ? pregoesEmFalta(S.last_date, hojeSP, horaSP) : 0;
 
 el('freshTxt').textContent = S.updated_utc
-  ? `Última publicação em ${S.updated_utc} (UTC) · dados até o pregão de ${S.last_date}`
-  : `Última publicação em ${S.updated} · dados até o pregão de ${S.last_date}`;
+  ? `Última publicação em ${dBr(S.updated_utc).replace('T', ' às ').replace('Z', '')} (UTC) · dados até o pregão de ${dBr(S.last_date)}`
+  : `Última publicação em ${dBr(S.updated)} · dados até o pregão de ${dBr(S.last_date)}`;
 
 // A pendência declarada pela rotina é informação de primeira mão e tem
 // precedência sobre a contagem de dias úteis, que é só uma heurística e não
@@ -584,27 +593,27 @@ const box = el('staleBox');
 if (S.pending_session) {
   box.style.display = 'block';
   box.innerHTML =
-    `<strong>Falta o pregão de ${S.pending_session}.</strong> A fonte informa que ele já fechou, ` +
-    `mas não entregou os preços. O dashboard mostra os dados até <strong>${S.last_date}</strong>, ` +
+    `<strong>Falta o pregão de ${dBr(S.pending_session)}.</strong> A fonte informa que ele já fechou, ` +
+    `mas não entregou os preços. O dashboard mostra os dados até <strong>${dBr(S.last_date)}</strong>, ` +
     `que estão completos; o pregão pendente entra assim que a fonte o publicar.`;
 } else if (pregoesFaltando > 0 && pregoesFaltando <= 2) {
   // A B3 não fecha mais de 2 dias úteis seguidos (Carnaval, Natal, Ano-Novo).
   // Até aí o mais provável é feriado, e alarme em todo feriado ensina a ignorar.
   box.style.cssText = 'display:block;background:none;border-color:var(--border);color:var(--muted)';
   box.innerHTML =
-    `Sem pregão novo desde ${S.last_date}: provável feriado na B3. ` +
+    `Sem pregão novo desde ${dBr(S.last_date)}: provável feriado na B3. ` +
     `Se a bolsa abriu, a rotina não rodou; confira a aba Actions do repositório.`;
 } else if (pregoesFaltando > 2) {
   box.style.display = 'block';
   box.innerHTML =
-    `<strong>Dados defasados.</strong> Eles vão até o pregão de <strong>${S.last_date}</strong>, ` +
+    `<strong>Dados defasados.</strong> Eles vão até o pregão de <strong>${dBr(S.last_date)}</strong>, ` +
     `e desde então houve ${pregoesFaltando} dias úteis, mais do que qualquer feriado da B3. ` +
     `A rotina de atualização parou; confira a aba Actions do repositório.`;
 }
 
 // ===== cards =====
 el('lastClose').textContent = 'R$ ' + fmt(S.last_close);
-el('lastDate').textContent = S.last_date;
+el('lastDate').textContent = dBr(S.last_date);
 
 if (hasDayChange) {
   el('dayChange').textContent = fmtSigned(S.day_change_pct) + '%';
@@ -639,13 +648,13 @@ el('divYieldVal').textContent = fmt(divYieldTtm) + '%';
 el('divSub').textContent = hasTotalReturn ? `R$ ${fmt(totalDiv)}/ação acumulado no período` : 'sem dados ainda';
 
 el('maxVal').textContent = 'R$ ' + fmt(S.max_high);
-el('maxDate').textContent = S.max_high_date;
+el('maxDate').textContent = dBr(S.max_high_date);
 el('minVal').textContent = 'R$ ' + fmt(S.min_low);
-el('minDate').textContent = S.min_low_date;
+el('minDate').textContent = dBr(S.min_low_date);
 el('bestVal').textContent = '+' + fmt(S.best_pct) + '%';
-el('bestDate').textContent = S.best_day;
+el('bestDate').textContent = dBr(S.best_day);
 el('worstVal').textContent = fmt(S.worst_pct) + '%';
-el('worstDate').textContent = S.worst_day;
+el('worstDate').textContent = dBr(S.worst_day);
 
 // cards novos: aproveitam estatísticas que já eram calculadas e nunca exibidas
 if (typeof S.vol_pct === 'number') {
@@ -657,30 +666,30 @@ if (typeof S.vol_pct === 'number') {
 if (typeof S.avg_vol_M === 'number') {
   el('volumeVal').textContent = fmt1(typeof S.day_volume_M === 'number' ? S.day_volume_M : S.avg_vol_M) + ' M';
   el('volumeSub').textContent = typeof S.day_volume_M === 'number'
-    ? `no pregão de ${S.last_date} · média do período ${fmt1(S.avg_vol_M)} M`
+    ? `no pregão de ${dBr(S.last_date)} · média do período ${fmt1(S.avg_vol_M)} M`
     : 'média diária do período';
 }
 
 if (typeof S.max_drawdown_pct === 'number') {
   el('ddMaxVal').textContent = fmt(S.max_drawdown_pct) + '%';
   const recup = S.max_drawdown_recuperado
-    ? `recuperado em ${S.max_drawdown_recuperado}`
+    ? `recuperado em ${dBr(S.max_drawdown_recuperado)}`
     : 'ainda não recuperado';
-  el('ddMaxSub').textContent = `${S.max_drawdown_de} → ${S.max_drawdown_ate} · ${recup}`;
+  el('ddMaxSub').textContent = `${dBr(S.max_drawdown_de)} → ${dBr(S.max_drawdown_ate)} · ${recup}`;
 }
 if (typeof S.drawdown_atual_pct === 'number') {
   const dd = S.drawdown_atual_pct;
   el('ddNowVal').textContent = (dd >= -0.005 ? '0,00' : fmt(dd)) + '%';
   el('ddNowVal').className = 'value ' + (dd >= -0.005 ? 'up' : (dd < -20 ? 'down' : 'gold'));
-  el('ddNowSub').textContent = `topo de R$ ${fmt(S.ath_close)} em ${S.ath_date}`;
+  el('ddNowSub').textContent = `topo de R$ ${fmt(S.ath_close)} em ${dBr(S.ath_date)}`;
 }
 
 el('footerTxt').textContent =
   `Projeto Bloomberg · pipeline ETL (raw → silver → gold) · preços de fechamento não ajustados por ` +
   `proventos — o indicador "Retorno no período" soma separadamente os dividendos e JCP pagos por ação · ` +
-  `indicadores calculados no navegador · última publicação em ${S.updated} · isto não é recomendação de investimento` +
+  `indicadores calculados no navegador · última publicação em ${dBr(S.updated)} · isto não é recomendação de investimento` +
   (S.close_source === 'meta'
-    ? ` · o fechamento de ${S.last_date} veio do campo de cotação da fonte porque a barra do dia veio sem esse valor`
+    ? ` · o fechamento de ${dBr(S.last_date)} veio do campo de cotação da fonte porque a barra do dia veio sem esse valor`
     : '');
 
 if (SEM_CHART) {
@@ -1064,7 +1073,7 @@ if (!M || !M.d || !M.d.length) {
   const sinal = v => v === null || v === undefined ? '' : (v >= 0 ? 'up' : 'down');
   const ou = (v, txt) => (v === null || v === undefined) ? '—' : txt;
   const itens = [
-    ['Fechamento', `R$ ${fmt(S.last_close)}`, S.last_date, ''],
+    ['Fechamento', `R$ ${fmt(S.last_close)}`, dBr(S.last_date), ''],
     ['Variação no dia', ou(S.day_change_pct, fmtSigned(S.day_change_pct) + '%'), 'ant. R$ ' + fmt(S.prev_close), sinal(S.day_change_pct)],
     ['Yield 12 meses', ou(S.div_yield_ttm_pct, fmt(S.div_yield_ttm_pct) + '%'),
       S.div_yield_mediana_pct != null ? `mediana ${fmt(S.div_yield_mediana_pct)}%` : 'dividendos + JCP', 'gold'],
@@ -1277,7 +1286,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
   el('sessaoCab').innerHTML =
       `<span class="preco">R$ ${fmt(X.c)}</span>`
     + `<span class="delta ${cls(X.var_pct)}">${pc(X.var_pct)}</span>`
-    + `<span class="ohlc">pregão de ${X.d} · A ${fmt(X.o)} · Máx ${fmt(X.h)} · Mín ${fmt(X.l)}`
+    + `<span class="ohlc">pregão de ${dBr(X.d)} · A ${fmt(X.o)} · Máx ${fmt(X.h)} · Mín ${fmt(X.l)}`
     + ` · fech. anterior ${fmt(X.prev)} · ${fmt1(X.v)} M</span>`;
 
   const metricas = [
@@ -1378,7 +1387,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
 
     el('sessaoLeitura').innerHTML = veredito
       + ` <br><br>Modelo: regressão dos retornos logarítmicos sobre ${X.ref_nome} e ${X.commodity_nome}, `
-      + `estimada nos ${A.janela} pregões <em>anteriores</em> a ${A.data} — o próprio dia fica de fora, `
+      + `estimada nos ${A.janela} pregões <em>anteriores</em> a ${dBr(A.data)} — o próprio dia fica de fora, `
       + `senão o modelo se ajustaria ao movimento que se quer explicar. R² de ${NUM2.format(A.r2)} na janela`
       + (explicado != null && explicado > 0 ? `, e os fatores cobrem ${explicado}% do retorno deste pregão` : '')
       + `. <br><br><em>Três ressalvas que o número não carrega.</em> `
@@ -1405,7 +1414,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
     ? `<div class="sessao"><ul>` + itens.map(i =>
         liNoticia(i)
       ).join('') + '</ul></div>'
-    : `<p class="empty-msg" style="padding:6px 0;text-align:left">Nenhuma manchete guardada para o pregão de ${X.d}. O acervo é montado uma rodada por vez e cobre a partir de quando a rotina passou a coletar.</p>`;
+    : `<p class="empty-msg" style="padding:6px 0;text-align:left">Nenhuma manchete guardada para o pregão de ${dBr(X.d)}. O acervo é montado uma rodada por vez e cobre a partir de quando a rotina passou a coletar.</p>`;
 })();
 
 // ---- triagem: cada pregão recente, e o que ele pede de explicação ---------
@@ -1462,7 +1471,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
       : '<div class="sem">sem manchete guardada para este pregão</div>';
     return `<div class="tri">
       <div class="tri-cab">
-        <b>${s.d}</b>
+        <b>${dBr(s.d)}</b>
         <span class="var ${cls(s.var)}">${pc(s.var)}</span>
         <span class="selo ${selo}">${rotulo}</span>
         <span class="det">resíduo ${pc(s.res)} (${s.z == null ? '—' : NUM2.format(s.z) + 'σ'})`
@@ -1500,9 +1509,12 @@ if (RISCO && RISCO.md && RISCO.md.length) {
     }
     return out;
   }
-  function logRets(closes) {
+  // Retorno total: o provento volta na data-ex. Sem ele, a queda do dia ex conta
+  // como perda, e numa ação que distribui muito isso muda até o sinal do Sharpe.
+  function logRets(closes, prov) {
     const r = [];
-    for (let i = 1; i < closes.length; i++) r.push(Math.log(closes[i] / closes[i - 1]));
+    for (let i = 1; i < closes.length; i++)
+      r.push(Math.log((closes[i] + ((prov && prov[i]) || 0)) / closes[i - 1]));
     return r;
   }
   function mean(a) { return a.reduce((s, v) => s + v, 0) / a.length; }
@@ -1510,7 +1522,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
     const mu = m ?? mean(a);
     return Math.sqrt(a.reduce((s, v) => s + (v - mu) ** 2, 0) / a.length);
   }
-  function fmt2(v) { return isFinite(v) ? v.toFixed(2) : "N/D"; }
+  function fmt2(v) { return isFinite(v) ? fmt(v) : "n/d"; }
   const D = window.PETR4 && window.PETR4.D ? window.PETR4.D : {};
   const W = window.PETR4 && window.PETR4.W ? window.PETR4.W : {};
   const REF = window.PETR4 && window.PETR4.REF ? window.PETR4.REF : {};
@@ -1520,22 +1532,24 @@ if (RISCO && RISCO.md && RISCO.md.length) {
     const closes = D.c;
     if (!closes || closes.length < 21) {
       ["sharpeVal","sortinoVal","calmarVal","var95Val","var99Val"]
-        .forEach(function(id) { const el = document.getElementById(id); if (el) el.firstChild.textContent = "N/D"; });
+        .forEach(function(id) { const el = document.getElementById(id); if (el) el.firstChild.textContent = "n/d"; });
       return;
     }
-    const rets = logRets(closes);
+    const rets = logRets(closes, D.e);
     const mu   = mean(rets);
     const sig  = std(rets, mu);
     const annual_ret = mu * 252;
     const annual_vol = sig * Math.sqrt(252);
     const sharpe = annual_vol > 0 ? annual_ret / annual_vol : NaN;
-    const downside = rets.filter(function(r) { return r < 0; });
-    const dsig = downside.length > 0 ? std(downside) * Math.sqrt(252) : NaN;
+    // Desvio de baixa: distância até zero, dividida por TODOS os pregões. O
+    // desvio-padrão só dos dias negativos mede dispersão entre quedas, não queda.
+    const dsig = Math.sqrt(mean(rets.map(function(r) { return Math.min(r, 0) ** 2; }))) * Math.sqrt(252);
     const sortino = dsig > 0 ? annual_ret / dsig : NaN;
-    let peak = closes[0], maxDD = 0;
-    for (const c of closes) {
-      if (c > peak) peak = c;
-      const dd = (peak - c) / peak;
+    let indice = 1, peak = 1, maxDD = 0;
+    for (const r of rets) {
+      indice *= Math.exp(r);
+      if (indice > peak) peak = indice;
+      const dd = (peak - indice) / peak;
       if (dd > maxDD) maxDD = dd;
     }
     const calmar = maxDD > 0 ? annual_ret / maxDD : NaN;
@@ -1546,9 +1560,12 @@ if (RISCO && RISCO.md && RISCO.md.length) {
     const set = function(id, v, pct) {
       const el = document.getElementById(id);
       if (!el) return;
-      el.firstChild.textContent = pct ? (isFinite(v) ? (v * 100).toFixed(2) + "%" : "N/D") : fmt2(v);
-      el.className = !isFinite(v) ? "" : v >= 0 ? "pos" : "neg";
+      el.firstChild.textContent = pct ? (isFinite(v) ? fmt(v * 100) + "%" : "n/d") : fmt2(v);
+      // VaR é tamanho de perda: não tem sentido pintá-lo de alta ou baixa.
+      if (!pct && isFinite(v)) el.className = v >= 0 ? "up" : "down";
     };
+    document.getElementById("riskJanela").textContent =
+      `Janela: ${closes.length} pregões, de ${D.d[0]} a ${D.d[D.d.length - 1]}. `;
     set("sharpeVal", sharpe, false);
     set("sortinoVal", sortino, false);
     set("calmarVal", calmar, false);
@@ -1559,7 +1576,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
   // Section 2: MACD
   (function () {
     const closes = D.c;
-    const dates  = D.t;
+    const dates  = D.d;
     const emptyEl = document.getElementById("macdEmpty");
     const macdCtx = document.getElementById("macdChart");
     const histCtx = document.getElementById("macdHistChart");
@@ -1641,14 +1658,8 @@ if (RISCO && RISCO.md && RISCO.md.length) {
     }
     const n = Math.min(wc.length, wRef.length);
     const stockW = wc.slice(-n), refW = wRef.slice(-n);
-    function weeklyRets(prices) {
-      const r = [];
-      for (let i = 1; i < prices.length; i++) r.push(Math.log(prices[i] / prices[i - 1]));
-      return r;
-    }
-    const stockRets = weeklyRets(stockW), refRets = weeklyRets(refW);
-    const nr = Math.min(stockRets.length, refRets.length);
-    const sr = stockRets.slice(-nr), rr = refRets.slice(-nr);
+    const sr = logRets(stockW, (W.e || []).slice(-n)), rr = logRets(refW);
+    const nr = sr.length;
     let upNum = 0, upDen = 0, downNum = 0, downDen = 0;
     for (let i = 0; i < nr; i++) {
       if (rr[i] > 0) { upNum += sr[i]; upDen += rr[i]; }
@@ -1661,17 +1672,17 @@ if (RISCO && RISCO.md && RISCO.md.length) {
     const teWeekly = std(excess, muExcess);
     const te = teWeekly * Math.sqrt(52) * 100;
     const ir = teWeekly > 0 ? (muExcess * 52) / (teWeekly * Math.sqrt(52)) : NaN;
-    const set = function(id, v) {
+    const set = function(id, v, comSinal) {
       const el = document.getElementById(id);
       if (!el) return;
-      el.firstChild.textContent = isFinite(v) ? v.toFixed(2) : "N/D";
-      el.className = !isFinite(v) ? "" : v >= 0 ? "pos" : "neg";
+      el.firstChild.textContent = fmt2(v);
+      if (comSinal && isFinite(v)) el.className = v >= 0 ? "up" : "down";
     };
     set("upCaptureVal",   upCapture);
     set("downCaptureVal", downCapture);
-    set("infoRatioVal",   ir);
+    set("infoRatioVal",   ir, true);
     set("trackErrorVal",  te);
-    const refName = (window.PETR4 && window.PETR4.nomeRef) ? window.PETR4.nomeRef : "Ibovespa";
+    const refName = REF.nome || "Ibovespa";
     const refEl = document.getElementById("captureRefNome");
     if (refEl) refEl.textContent = refName;
   })();
@@ -1679,14 +1690,14 @@ if (RISCO && RISCO.md && RISCO.md.length) {
   // Section 4: Rolling Sharpe 252d
   (function () {
     const closes = D.c;
-    const dates  = D.t;
+    const dates  = D.d;
     const emptyEl = document.getElementById("rollingSharpeEmpty");
     const ctx = document.getElementById("rollingSharpeChart");
     if (!closes || closes.length < 253 || !ctx) {
       if (emptyEl) emptyEl.style.display = "";
       return;
     }
-    const rets = logRets(closes);
+    const rets = logRets(closes, D.e);
     const WW = 252;
     const rollSharpe = [], rollDates = [];
     for (let i = WW - 1; i < rets.length; i++) {
@@ -1701,7 +1712,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
       data: {
         labels: rollDates.length ? rollDates : rollSharpe.map(function(_, i) { return i; }),
         datasets: [{
-          label: "Sharpe movel",
+          label: "Sharpe móvel",
           data: rollSharpe,
           borderColor: "#58a6ff",
           borderWidth: 1.5,

@@ -355,7 +355,7 @@
   </div>
 
   <div class="panel" data-sec="drivers" id="cmpPanel">
-    <h2>PETR4 × <span id="cmpNome">Ibovespa</span> — base 100 <span class="info" title="As duas séries partem de 100 no início da janela escolhida, então a distância entre as linhas é a diferença de desempenho no período. Não inclui proventos.">ⓘ</span></h2>
+    <h2>PETR4 × <span id="cmpNome">Ibovespa</span> — base 100 <span class="info" title="As duas séries partem de 100 no início da janela escolhida, então a distância entre as linhas é a diferença de desempenho no período. A PETR4 entra com os proventos reinvestidos, porque o Ibovespa já é um índice de retorno total.">ⓘ</span></h2>
     <div class="range-btns" id="cmpRangeBtns">
       <button data-w="52">1A</button>
       <button data-w="104" class="active">2A</button>
@@ -396,7 +396,7 @@
   </div>
 
   <div class="panel" data-sec="risco" id="betaPanel">
-    <h2>Beta e correlação móveis contra o <span id="betaRefNome">Ibovespa</span> <span class="info" title="Janela de 60 pregões, sobre retornos logarítmicos, usando apenas as datas em que os dois negociaram.">ⓘ</span></h2>
+    <h2>Beta e correlação móveis contra o <span id="betaRefNome">Ibovespa</span> <span class="info" title="Janela de 60 pregões, sobre retornos logarítmicos com proventos, usando apenas as datas em que os dois negociaram.">ⓘ</span></h2>
     <div class="legend">
       <span><span class="dot" style="background:#ffdf5d"></span>beta (60 pregões)</span>
       <span><span class="dot" style="background:#58a6ff"></span>correlação (60 pregões)</span>
@@ -441,7 +441,7 @@
     <dl class="metricas" id="sessaoMetricas"></dl>
     <p class="nota" id="sessaoAnatomiaNota"></p>
 
-    <h2 style="margin-top:22px">Decomposição do retorno do dia <span class="info" title="Regressão dos retornos logarítmicos da PETR4 sobre Ibovespa e Brent em reais, estimada nos 120 pregões anteriores ao dia analisado. As parcelas somam exatamente o retorno do pregão.">ⓘ</span></h2>
+    <h2 style="margin-top:22px">Decomposição do retorno do dia <span class="info" title="Regressão dos retornos logarítmicos da PETR4, com o provento somado de volta na data-ex, sobre Ibovespa e Brent em reais, estimada nos 120 pregões anteriores ao dia analisado. As parcelas somam exatamente o retorno total do pregão.">ⓘ</span></h2>
     <div id="sessaoAtrib"></div>
     <p class="nota" id="sessaoLeitura"></p>
     <div class="empty-msg" id="atribEmpty" style="display:none">A decomposição exige as séries do Ibovespa e do Brent em reais no mesmo pregão. Sem elas o painel não sai — um número que não significa nada seria pior do que ausência.</div>
@@ -473,7 +473,7 @@
       <dt>Retornos mensais</dt>
       <dd>Variação do fechamento de um mês para o do mês seguinte. O primeiro mês da série não aparece porque não há fechamento anterior que sirva de base. A coluna <em>ano</em> compõe os meses (multiplica os fatores), então não é a soma deles; um asterisco marca anos com menos de 12 meses de dados.</dd>
       <dt>PETR4 × Ibovespa</dt>
-      <dd>As duas séries partem de 100 no início da janela escolhida, então a distância entre as linhas é a diferença de desempenho no período. Nenhuma das duas inclui proventos.</dd>
+      <dd>As duas séries partem de 100 no início da janela escolhida, então a distância entre as linhas é a diferença de desempenho no período. As duas incluem proventos: os da PETR4 são reinvestidos na data-ex, e o Ibovespa já é, por metodologia da B3, um índice de retorno total.</dd>
       <dt>Volatilidade</dt>
       <dd>Desvio-padrão das variações diárias de fechamento em todo o período; a versão anualizada multiplica por raiz de 252 pregões.</dd>
       <dt>RSI (14 semanas)</dt>
@@ -966,10 +966,14 @@ if (!REF || !REF.W || !REF.W.some(v => v !== null)) {
   el('cmpEmpty').style.display = 'block';
 } else {
   el('cmpNome').textContent = REF.nome || 'índice';
+  // O Ibovespa soma os proventos dele; a PETR4 só pelo preço perderia a comparação
+  // por construção. Sem o bloco TR (data.js antigo) fica o preço, e o rótulo diz.
+  const temTR = P.TR && P.TR.total && P.TR.total.length === W.d.length;
+  const serieA = temTR ? P.TR.total : W.c;
   const cmpChart = new Chart(el('cmpChart'), {
     type:'line',
     data:{ labels:[], datasets:[
-      { label:'PETR4', data:[], borderColor:'#58a6ff', backgroundColor:'rgba(88,166,255,.10)', fill:true, borderWidth:1.6, pointRadius:0, tension:.25 },
+      { label: temTR ? 'PETR4 com proventos' : 'PETR4 só preço', data:[], borderColor:'#58a6ff', backgroundColor:'rgba(88,166,255,.10)', fill:true, borderWidth:1.6, pointRadius:0, tension:.25 },
       { label:REF.nome || 'índice', data:[], borderColor:'#d29922', borderWidth:1.6, pointRadius:0, tension:.25, borderDash:[5,3] }
     ]},
     options:{ ...RESP,
@@ -985,9 +989,9 @@ if (!REF || !REF.W || !REF.W.some(v => v !== null)) {
     let i0 = W.d.length - n;
     // a base tem de ser um ponto em que as duas séries existem
     while (i0 < W.d.length && (REF.W[i0] === null || REF.W[i0] === undefined)) i0++;
-    const baseA = W.c[i0], baseB = REF.W[i0];
+    const baseA = serieA[i0], baseB = REF.W[i0];
     cmpChart.data.labels = W.d.slice(i0);
-    cmpChart.data.datasets[0].data = W.c.slice(i0).map(v => +(v / baseA * 100).toFixed(2));
+    cmpChart.data.datasets[0].data = serieA.slice(i0).map(v => +(v / baseA * 100).toFixed(2));
     cmpChart.data.datasets[1].data = REF.W.slice(i0).map(v => v === null ? null : +(v / baseB * 100).toFixed(2));
     cmpChart.update();
   }
@@ -1287,7 +1291,8 @@ if (RISCO && RISCO.md && RISCO.md.length) {
       `<span class="preco">R$ ${fmt(X.c)}</span>`
     + `<span class="delta ${cls(X.var_pct)}">${pc(X.var_pct)}</span>`
     + `<span class="ohlc">pregão de ${dBr(X.d)} · A ${fmt(X.o)} · Máx ${fmt(X.h)} · Mín ${fmt(X.l)}`
-    + ` · fech. anterior ${fmt(X.prev)} · ${fmt1(X.v)} M</span>`;
+    + ` · fech. anterior ${fmt(X.prev)} · ${fmt1(X.v)} M`
+    + `${X.prov ? ` · <strong>ex-provento de R$ ${fmt(X.prov)}</strong>` : ''}</span>`;
 
   const metricas = [
     ['Gap de abertura', pc(X.gap_pct), 'abertura contra o fechamento anterior', cls(X.gap_pct)],
@@ -1304,6 +1309,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
 
   // Leitura da anatomia: descreve o que se vê, sem afirmar por quê.
   const partes = [];
+  if (X.prov) partes.push(`Pregão ex-provento de R$ ${fmt(X.prov)} por ação (${fmt(X.prov / X.prev * 100)}% do fechamento anterior): essa parte da queda na abertura é mecânica, não notícia. A decomposição abaixo já soma o provento de volta.`);
   if (X.gap_pct != null && X.intradia_pct != null) {
     const g = Math.abs(X.gap_pct), i = Math.abs(X.intradia_pct);
     if (g + i > 0.01) {
@@ -1359,7 +1365,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
           + `<td>${beta == null ? '—' : NUM2.format(beta)}</td>`
           + `<td class="${cls(contrib)}">${pp(contrib)}</td>`
           + `<td>${barra(contrib)}</td></tr>`).join('')
-      + `<tr class="total"><td>Retorno do pregão (log)</td><td></td><td></td>`
+      + `<tr class="total"><td>Retorno total do pregão (log)</td><td></td><td></td>`
       + `<td class="${cls(A.ret_log_pct)}">${pp(A.ret_log_pct)}</td><td>${barra(A.ret_log_pct)}</td></tr>`
       + '</tbody></table>';
 
@@ -1477,7 +1483,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
         <span class="det">resíduo ${pc(s.res)} (${s.z == null ? '—' : NUM2.format(s.z) + 'σ'})`
         + ` · Ibovespa ${pc(s.ref)} · Brent R$ ${pc(s.com)}`
         + ` · gap ${pc(s.gap)} / intradia ${pc(s.intra)}`
-        + `${s.vol == null ? '' : ' · giro ' + NUM2.format(s.vol) + '× a mediana'}</span>
+        + `${s.vol == null ? '' : ' · giro ' + NUM2.format(s.vol) + '× a mediana'}${s.prov ? ` · ex-provento de R$ ${fmt(s.prov)}, já somado ao resíduo` : ''}</span>
       </div>
       ${lista}
     </div>`;

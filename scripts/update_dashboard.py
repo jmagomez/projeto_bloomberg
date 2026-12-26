@@ -659,6 +659,9 @@ def blocos_analiticos(
     blocos: dict = {}
     resumo: dict = {}
     fechamentos = {linha["d"]: linha["c"] for linha in linhas}
+    # Retorno contra fator (beta, correlação, resíduo) usa a série com proventos;
+    # `fechamentos` fica para o que é nível de preço (ON/PN, paridade do ADR).
+    com_proventos = an.fechamentos_com_proventos(linhas, proventos)
     datas_diarias = [linha["d"] for linha in linhas]
 
     # --- retorno total x preço, e yield TTM ao longo do tempo -------------
@@ -688,7 +691,7 @@ def blocos_analiticos(
             an.indice_base_100(fechamentos, datas_diarias),
             an.indice_base_100(brent_brl, datas_diarias),
         )
-        movel = an.estatisticas_moveis(fechamentos, brent_brl)
+        movel = an.estatisticas_moveis(com_proventos, brent_brl)
         d_mov, (corr, beta) = amostra_semanal(movel["d"], movel["corr"], movel["beta"])
         blocos["BRENT"] = {
             "d": idx_datas,
@@ -763,7 +766,7 @@ def blocos_analiticos(
 
     referencia = aux.get("ref") or {}
     if referencia:
-        movel_ibov = an.estatisticas_moveis(fechamentos, referencia)
+        movel_ibov = an.estatisticas_moveis(com_proventos, referencia)
         d_mi, (corr_i, beta_i) = amostra_semanal(
             movel_ibov["d"], movel_ibov["corr"], movel_ibov["beta"]
         )
@@ -786,9 +789,10 @@ def blocos_analiticos(
         if len(linhas) > 1
         else None,
     }
+    sessao["prov"] = round(proventos.get(linhas[-1]["d"], 0.0), 4)
     sessao.update(an.anatomia_do_pregao(linhas))
     if referencia and brent_brl:
-        atribuicao = an.atribuicao_do_dia(fechamentos, referencia, brent_brl)
+        atribuicao = an.atribuicao_do_dia(com_proventos, referencia, brent_brl)
         if atribuicao:
             sessao["atr_fatores"] = atribuicao
             sessao["ref_nome"] = NOME_REF
@@ -798,7 +802,7 @@ def blocos_analiticos(
     # --- triagem: os últimos pregões, cada um com o seu próprio resíduo ------
     if referencia and brent_brl:
         serie_atr = an.atribuicao_serie(
-            fechamentos, referencia, brent_brl, quantos=PREGOES_NA_TRIAGEM
+            com_proventos, referencia, brent_brl, quantos=PREGOES_NA_TRIAGEM
         )
         if serie_atr:
             por_data = {linha["d"]: i for i, linha in enumerate(linhas)}
@@ -813,6 +817,7 @@ def blocos_analiticos(
                         "d": atr["data"],
                         "c": round(linhas[k]["c"], 2),
                         "var": round((linhas[k]["c"] / linhas[k - 1]["c"] - 1) * 100, 2),
+                        "prov": round(proventos.get(atr["data"], 0.0), 4),
                         "gap": anatomia.get("gap_pct"),
                         "intra": anatomia.get("intradia_pct"),
                         "vol": anatomia.get("vol_vs_mediana"),

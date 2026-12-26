@@ -35,6 +35,17 @@ def carrega(caminho: Path = DATA_JS) -> dict:
     return json.loads(texto[len(PREFIXO) :].rstrip(";\n"))
 
 
+def br(valor: float, casas: int = 2, sinal: bool = False) -> str:
+    """1234.5 vira "1.234,50"; ``sinal=True`` escreve o "+" dos positivos."""
+    texto = f"{valor:{'+' if sinal else ''},.{casas}f}"
+    return texto.translate(str.maketrans(",.", ".,"))
+
+
+def data_br(iso: str) -> str:
+    """"2026-12-23" vira "23/12/2026"."""
+    return "/".join(reversed(iso.split("-")))
+
+
 # O aviso vai em uma linha só: `$GITHUB_OUTPUT` usa `chave=valor` por linha e
 # quebra com qualquer `\n` no valor. Há teste cobrindo isso para todos os campos.
 BANNER_PENDENCIA = (
@@ -54,7 +65,9 @@ def assunto_do_email(publicado: str, fechamento: str, variacao: str, pendente: s
     Na frente de propósito: notificação de celular mostra o começo do assunto, e
     é exatamente aí que "PETR4 R$ 40,55" seguido de uma data antiga engana.
     """
+    publicado = data_br(publicado)
     if pendente:
+        pendente = data_br(pendente)
         return (
             f"⚠️ PETR4 incompleto — a fonte ainda deve o pregão de {pendente}; "
             f"o dashboard vai até {publicado} (R$ {fechamento})"
@@ -69,36 +82,38 @@ def resumo(payload: dict) -> dict[str, str]:
 
     publicado = s["last_date"]
     pendente = s.get("pending_session") or ""
-    fechamento = f"{s['last_close']:.2f}"
-    variacao = f"{s['day_change_pct']:+.2f}"
+    fechamento = br(s["last_close"])
+    variacao = br(s["day_change_pct"], 2, sinal=True)
 
     return {
         "pendente": pendente,
         "assunto": assunto_do_email(publicado, fechamento, variacao, pendente),
         "titulo": (
-            f"PETR4 — pregão de {publicado} (a fonte ainda deve o de {pendente})"
+            f"PETR4 — pregão de {data_br(publicado)} (a fonte ainda deve o de {data_br(pendente)})"
             if pendente
-            else f"PETR4 — pregão de {publicado}"
+            else f"PETR4 — pregão de {data_br(publicado)}"
         ),
         "banner_pendencia": (
-            BANNER_PENDENCIA.format(pendente=pendente, publicado=publicado) if pendente else ""
+            BANNER_PENDENCIA.format(pendente=data_br(pendente), publicado=data_br(publicado))
+            if pendente
+            else ""
         ),
         "last_date": s["last_date"],
         "last_close": fechamento,
-        "prev_close": f"{s['prev_close']:.2f}",
+        "prev_close": br(s["prev_close"]),
         "var_dia": variacao,
         "seta_dia": "▲" if s["day_change_pct"] >= 0 else "▼",
         "cor_dia": "#1a7f37" if s["day_change_pct"] >= 0 else "#cf222e",
-        "day_open": f"{s['day_open']:.2f}",
-        "day_high": f"{s['day_high']:.2f}",
-        "day_low": f"{s['day_low']:.2f}",
-        "day_volume": f"{s['day_volume_M']:.1f}",
-        "var_semana": f"{var_semana:+.2f}",
-        "max_high": f"{s['max_high']:.2f}",
-        "min_low": f"{s['min_low']:.2f}",
-        "ret_pct": f"{s['ret_pct']:+.2f}",
-        "ret_annual": f"{s['ret_annual_pct']:+.2f}",
-        "div_yield": f"{s['div_yield_ttm_pct']:.2f}",
+        "day_open": br(s["day_open"]),
+        "day_high": br(s["day_high"]),
+        "day_low": br(s["day_low"]),
+        "day_volume": br(s["day_volume_M"], 1),
+        "var_semana": br(var_semana, 2, sinal=True),
+        "max_high": br(s["max_high"]),
+        "min_low": br(s["min_low"]),
+        "ret_pct": br(s["ret_pct"], 2, sinal=True),
+        "ret_annual": br(s["ret_annual_pct"], 2, sinal=True),
+        "div_yield": br(s["div_yield_ttm_pct"]),
         "days": str(s["days"]),
     }
 

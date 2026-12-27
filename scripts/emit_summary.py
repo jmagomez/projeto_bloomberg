@@ -42,7 +42,7 @@ def br(valor: float, casas: int = 2, sinal: bool = False) -> str:
 
 
 def data_br(iso: str) -> str:
-    """"2026-12-23" vira "23/12/2026"."""
+    """ "2026-12-23" vira "23/12/2026"."""
     return "/".join(reversed(iso.split("-")))
 
 

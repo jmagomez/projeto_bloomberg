@@ -1,4 +1,5 @@
 """Transform: limpa e padroniza o JSON bruto -> data/silver/petr4_silver.csv"""
+
 import json
 from pathlib import Path
 
@@ -41,7 +42,9 @@ def transform() -> Path:
     SILVER_DIR.mkdir(parents=True, exist_ok=True)
     out = SILVER_DIR / "petr4_silver.csv"
     df.to_csv(out)
-    print(f"[transform] {len(df)} pregões tratados ({df.index.min().date()} a {df.index.max().date()}) -> {out}")
+    print(
+        f"[transform] {len(df)} pregões tratados ({df.index.min().date()} a {df.index.max().date()}) -> {out}"
+    )
     return out
 
 

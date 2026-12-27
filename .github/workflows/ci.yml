@@ -42,12 +42,12 @@ jobs:
           [ -f requirements.txt ] && pip install -r requirements.txt || true
           pip install -r requirements-dev.txt
 
-      - name: Lint (ruff) — informativo
-        continue-on-error: true
+      # Lint e formatacao bloqueiam: como "informativos" falhavam em toda execucao,
+      # com a CI verde por fora e um erro vermelho por dentro.
+      - name: Lint (ruff)
         run: ruff check --output-format=github .
 
-      - name: Formatacao (ruff) — informativo
-        continue-on-error: true
+      - name: Formatacao (ruff)
         run: ruff format --check .
 
       - name: Testes (pytest)

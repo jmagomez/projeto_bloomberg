@@ -1,4 +1,5 @@
 """Query: consulta o banco gold e imprime análises da PETR4"""
+
 import sqlite3
 from pathlib import Path
 
@@ -19,8 +20,12 @@ def query() -> None:
         maxima = c.execute("SELECT date, high FROM cotacoes ORDER BY high DESC LIMIT 1").fetchone()
         minima = c.execute("SELECT date, low FROM cotacoes ORDER BY low ASC LIMIT 1").fetchone()
         (vol_medio,) = c.execute("SELECT AVG(volume) FROM cotacoes").fetchone()
-        melhor = c.execute("SELECT date, var_pct FROM cotacoes ORDER BY var_pct DESC LIMIT 1").fetchone()
-        pior = c.execute("SELECT date, var_pct FROM cotacoes ORDER BY var_pct ASC LIMIT 1").fetchone()
+        melhor = c.execute(
+            "SELECT date, var_pct FROM cotacoes ORDER BY var_pct DESC LIMIT 1"
+        ).fetchone()
+        pior = c.execute(
+            "SELECT date, var_pct FROM cotacoes ORDER BY var_pct ASC LIMIT 1"
+        ).fetchone()
 
     retorno = (p_fim / p_ini - 1) * 100
     print("=" * 52)

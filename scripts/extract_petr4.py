@@ -1,4 +1,5 @@
 """Extract: baixa cotações diárias da PETR4 na API Alpha Vantage -> data/raw/*.json"""
+
 import json
 import os
 from datetime import date

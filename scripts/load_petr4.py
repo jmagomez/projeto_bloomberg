@@ -1,4 +1,5 @@
 """Load: carrega o CSV tratado no banco SQLite -> data/gold/petr4.db"""
+
 import sqlite3
 from pathlib import Path
 

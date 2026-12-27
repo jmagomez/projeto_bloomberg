@@ -928,11 +928,17 @@ document.querySelectorAll('#rangeBtns button').forEach(btn=>{
 });
 
 // ---- gráfico de proventos por ano ----
+// Ano sem provento some da lista do pipeline, e o eixo pulava de 2014 para 2018:
+// três anos sem um centavo viravam barras vizinhas. Aqui o ano volta, valendo zero.
 if (DIV.y && DIV.y.length) {
+  const porAno = new Map(DIV.y.map((a, i) => [Number(a), DIV.v[i]]));
+  const anosDiv = [];
+  for (let a = Number(DIV.y[0]); a <= Number(DIV.y[DIV.y.length - 1]); a++) anosDiv.push(a);
+  const fmtDiv = v => v === 0 ? 'sem provento no ano' : 'R$ ' + (v < 0.01 ? v.toLocaleString('pt-BR', {maximumFractionDigits:4}) : fmt(v)) + '/ação';
   new Chart(el('divChart'), {
     type:'bar',
-    data:{ labels:DIV.y, datasets:[{ label:'Proventos R$/ação', data:DIV.v, backgroundColor:'rgba(210,153,34,.75)' }] },
-    options:{ ...RESP, plugins:{legend:{display:false}, tooltip:{callbacks:{label:(ctx)=>'R$ '+fmt(ctx.raw)+'/ação'}}}, scales:{ y:{ ticks:{callback:v=>'R$ '+fmt1(v)} } } }
+    data:{ labels:anosDiv.map(String), datasets:[{ label:'Proventos R$/ação', data:anosDiv.map(a => porAno.get(a) ?? 0), backgroundColor:'rgba(210,153,34,.75)' }] },
+    options:{ ...RESP, plugins:{legend:{display:false}, tooltip:{callbacks:{label:(ctx)=>fmtDiv(ctx.raw)}}}, scales:{ y:{ ticks:{callback:v=>'R$ '+v.toLocaleString('pt-BR')} } } }
   });
 } else {
   el('divChart').style.display = 'none';

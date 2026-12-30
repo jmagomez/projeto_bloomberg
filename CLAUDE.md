@@ -268,7 +268,8 @@ Os passos de `update-dashboard.yml`, na ordem, com o que liga cada um:
 | Commita se houver mudança | `pulou != 'true'` (define `commitou` e `data_js`) |
 | Extrai resumo para o e-mail | `pulou != 'true' && data_js == 'true'` |
 | Envia e-mail com o dashboard | o anterior **+** `success()` **+** `mail.ok == 'true'` |
-| Notifica falha por e-mail | `failure() && mail.ok == 'true'` |
+| Envia e-mail (2ª tentativa) | a 1ª falhou; espera 60 s. Uma nova rodada não reenvia, então um 4.x.x do Gmail custaria o e-mail do dia. Só esta derruba o job |
+| Notifica falha por e-mail | `failure() && mail.ok == 'true'`. O texto depende de o commit ter saído: "FOI publicado" ou "NADA foi publicado" |
 
 Quatro coisas que não se veem lendo o YAML rápido:
 

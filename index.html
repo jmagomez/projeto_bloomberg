@@ -553,6 +553,11 @@ const hasDayChange = typeof S.day_change_pct === 'number';
 el('periodTxt').textContent =
   `${dBr(S.first_date)} a ${dBr(S.last_date)} · ${(S.days || 0).toLocaleString('pt-BR')} pregões · fonte: ${S.source}`;
 
+const dataHoraSP = iso => {
+  const d = new Date(iso);
+  return isNaN(d) ? dBr(iso) : d.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })
+    .replace(/^(\d{2}\/\d{2}\/)(?:20)?(\d{2}),? /, '$120$2 às ');
+};
 const hojeSP = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 const horaSP = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hourCycle: 'h23' }));
 
@@ -583,7 +588,7 @@ function pregoesEmFalta(ultimo, hoje, hora) {
 const pregoesFaltando = S.last_date ? pregoesEmFalta(S.last_date, hojeSP, horaSP) : 0;
 
 el('freshTxt').textContent = S.updated_utc
-  ? `Última publicação em ${dBr(S.updated_utc).replace('T', ' às ').replace('Z', '')} (UTC) · dados até o pregão de ${dBr(S.last_date)}`
+  ? `Última publicação em ${dataHoraSP(S.updated_utc)} (Brasília) · dados até o pregão de ${dBr(S.last_date)}`
   : `Última publicação em ${dBr(S.updated)} · dados até o pregão de ${dBr(S.last_date)}`;
 
 // A pendência declarada pela rotina é informação de primeira mão e tem
@@ -1378,14 +1383,15 @@ if (RISCO && RISCO.md && RISCO.md.length) {
     // Leitura crítica do resíduo — é aqui que a pergunta causal se resolve
     // ou não se resolve, e o texto tem de dizer qual dos dois aconteceu.
     const z = A.z_residuo, absz = z == null ? null : Math.abs(z);
-    const explicado = A.ret_log_pct === 0 ? null
-      : Math.round((1 - Math.abs(A.residuo_pct) / Math.abs(A.ret_log_pct)) * 100);
+    // Só os dois fatores. Até 30/12/2026 a conta era 1 − resíduo/retorno, que
+    // creditava o intercepto a eles: 41% no lugar de 34%.
+    const somaFatores = A.parte_indice_pct + A.parte_commodity_pct;
     let veredito;
     if (absz == null) veredito = '';
     else if (absz < 1) veredito =
       `<strong>O dia não pede explicação específica da companhia.</strong> O resíduo de ${pp(A.residuo_pct)} `
       + `está a ${NUM2.format(z)} desvio-padrão dos resíduos da própria janela — dentro do ruído normal. `
-      + `Índice e petróleo, aos betas que o papel vinha exibindo, dão conta do movimento. `
+      + `O que sobra depois de índice e petróleo cabe na oscilação normal do papel. `
       + `Atribuir este pregão a uma notícia da Petrobras seria ler sinal em ruído.`;
     else if (absz < 2) veredito =
       `<strong>Há um componente idiossincrático, mas modesto.</strong> O resíduo de ${pp(A.residuo_pct)} `
@@ -1401,7 +1407,7 @@ if (RISCO && RISCO.md && RISCO.md.length) {
       + ` <br><br>Modelo: regressão dos retornos logarítmicos sobre ${X.ref_nome} e ${X.commodity_nome}, `
       + `estimada nos ${A.janela} pregões <em>anteriores</em> a ${dBr(A.data)} — o próprio dia fica de fora, `
       + `senão o modelo se ajustaria ao movimento que se quer explicar. R² de ${NUM2.format(A.r2)} na janela`
-      + (explicado != null && explicado > 0 ? `, e os fatores cobrem ${explicado}% do retorno deste pregão` : '')
+      + `; neste pregão, os dois fatores somam ${pp(somaFatores)} de um retorno de ${pp(A.ret_log_pct)}`
       + `. <br><br><em>Três ressalvas que o número não carrega.</em> `
       + `<br>1. <strong>A PETR4 está dentro do ${X.ref_nome}.</strong> Petrobras ON e PN somam uma fatia grande do `
       + `índice, então parte do "fator mercado" é a própria ação empurrando o índice que a explica. A contribuição `

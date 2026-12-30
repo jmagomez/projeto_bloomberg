@@ -221,10 +221,17 @@ jobs:
         if: steps.dados.outputs.pulou != 'true' && steps.commit.outputs.data_js == 'true'
         run: python scripts/emit_summary.py >> "$GITHUB_OUTPUT"
 
+      # Duas tentativas. O pregão já foi commitado quando o e-mail sai, e uma
+      # nova rodada não reenvia (data.js não muda): um 4.x.x do Gmail, que é
+      # erro TRANSITÓRIO, apagava o e-mail do dia. Aconteceu no
+      # portfolio-allocator em 11/12/2026 (451-4.3.0). A segunda tentativa não
+      # tem continue-on-error: se ela também falhar, o job fica vermelho.
       - name: Envia e-mail com o dashboard
+        id: email
+        continue-on-error: true
         if: success() && steps.mail.outputs.ok == 'true' && steps.dados.outputs.pulou != 'true' && steps.commit.outputs.data_js == 'true'
-        uses: dawidd6/action-send-mail@v24
-        with:
+        uses: dawidd6/action-send-mail@v25
+        with: &email_do_dia
           server_address: smtp.gmail.com
           server_port: 465
           secure: true
@@ -257,9 +264,20 @@ jobs:
             <p style="margin-top:16px"><a href="https://jmagomez.github.io/projeto_bloomberg/">Abrir o dashboard completo</a> — candles diários e semanais, suporte/resistência, tendência, médias móveis, RSI, proventos e volume.</p>
             <p style="color:#888;font-size:12px">${{ steps.resumo.outputs.days }} pregões desde 2010 · fonte: Yahoo Finance · rotina automática via GitHub Actions · não é recomendação de investimento</p>
 
+      - name: Espera antes da 2ª tentativa de e-mail
+        if: steps.email.outcome == 'failure'
+        run: sleep 60
+
+      - name: Envia e-mail com o dashboard (2ª tentativa)
+        if: steps.email.outcome == 'failure'
+        uses: dawidd6/action-send-mail@v25
+        with: *email_do_dia
+
+      # O texto depende de o commit ter saído. Até 30/12/2026 ele afirmava
+      # sempre que nada fora publicado, inclusive quando só o e-mail falhava.
       - name: Notifica falha por e-mail
         if: failure() && steps.mail.outputs.ok == 'true'
-        uses: dawidd6/action-send-mail@v24
+        uses: dawidd6/action-send-mail@v25
         with:
           server_address: smtp.gmail.com
           server_port: 465
@@ -270,11 +288,8 @@ jobs:
           to: jmagomez@gmail.com
           from: "Projeto Bloomberg <${{ secrets.MAIL_USERNAME }}>"
           body: |
-            A rotina do dashboard PETR4 falhou e NADA foi publicado — o dashboard
-            segue exibindo o último dado íntegro.
+            ${{ steps.commit.outcome == 'success' && steps.commit.outputs.data_js == 'true' && 'O pregão do dia FOI publicado no dashboard. O que falhou foi um passo posterior.' || 'A rotina do dashboard PETR4 falhou e NADA foi publicado: o dashboard segue exibindo o último dado íntegro.' }}
 
-            Causa mais provável: a fonte (Yahoo Finance) respondeu sem o último
-            pregão fechado, e a rotina se recusa a publicar dado defasado.
-            Nesse caso, basta reexecutar o workflow manualmente mais tarde.
+            ${{ steps.commit.outcome == 'success' && steps.commit.outputs.data_js == 'true' && 'Causa mais provável: o envio do e-mail do dia foi recusado nas duas tentativas. Não é preciso rodar de novo: os números estão no dashboard.' || 'Causa mais provável: a fonte (Yahoo Finance) respondeu sem o último pregão fechado, e a rotina se recusa a publicar dado defasado. Nesse caso, basta reexecutar o workflow manualmente mais tarde.' }}
 
             Log completo: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

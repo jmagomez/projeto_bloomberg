@@ -224,6 +224,16 @@ def test_volatilidade_anualiza_por_raiz_de_252():
     assert vol["v21"][-1] == pytest.approx(esperado, rel=0.05)
 
 
+def test_volatilidade_nao_conta_a_queda_da_data_ex_como_risco():
+    # Preço parado em 40, que cai exatamente o provento de 1,20 na data-ex.
+    linhas = [{"d": f"2026-12-{dia:02d}", "c": 40.0 if dia < 15 else 38.8} for dia in range(1, 29)]
+    sem = an.volatilidade_realizada(linhas, janelas=(21,))
+    com = an.volatilidade_realizada(linhas, janelas=(21,), proventos={"2026-12-15": 1.2})
+    assert sem["v21"][-1] > 10
+    assert com["v21"][-1] == 0.0
+    assert com["d"] == sem["d"]
+
+
 def test_volatilidade_marca_janela_incompleta_como_nula():
     linhas = linhas_de(serie([10.0 + i for i in range(30)]))
     vol = an.volatilidade_realizada(linhas, janelas=(21,))

@@ -755,7 +755,7 @@ def blocos_analiticos(
             resumo["adr_premio_pct"] = atuais_adr[-1]
 
     # --- risco: volatilidade realizada, beta ao índice, faixa de 52 sem. ---
-    vol = an.volatilidade_realizada(linhas)
+    vol = an.volatilidade_realizada(linhas, proventos=proventos)
     campos = [f"v{j}" for j in an.JANELAS_VOL]
     d_vol, series_vol = amostra_semanal(vol["d"], *(vol[c] for c in campos))
     risco: dict = {"d": d_vol, **dict(zip(campos, series_vol, strict=True))}

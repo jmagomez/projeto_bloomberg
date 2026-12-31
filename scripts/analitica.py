@@ -265,7 +265,11 @@ def yield_ttm(linhas: list[dict], proventos: dict[str, float]) -> dict:
     return {"d": datas, "y": valores}
 
 
-def volatilidade_realizada(linhas: list[dict], janelas: tuple[int, ...] = JANELAS_VOL) -> dict:
+def volatilidade_realizada(
+    linhas: list[dict],
+    janelas: tuple[int, ...] = JANELAS_VOL,
+    proventos: dict[str, float] | None = None,
+) -> dict:
     """Volatilidade realizada anualizada, em várias janelas.
 
     Desvio-padrão dos retornos logarítmicos na janela, multiplicado por
@@ -273,9 +277,12 @@ def volatilidade_realizada(linhas: list[dict], janelas: tuple[int, ...] = JANELA
     dá a estrutura a termo: a de 21 reagindo enquanto a de 252 ainda não se
     mexeu é o retrato de um choque recente, e o cruzamento das duas costuma
     marcar a virada de regime.
+
+    ``proventos`` devolve ao preço o que saiu na data-ex. Sem isso, a queda
+    mecânica do dia ex conta como risco: em 30/12/2026, com duas datas-ex na
+    janela (08 e 22/12), a de 21 pregões saía 28,0% em vez de 23,7%.
     """
-    fechamentos = [linha["c"] for linha in linhas]
-    retornos = _log_retornos(fechamentos)
+    retornos = _log_retornos(list(fechamentos_com_proventos(linhas, proventos or {}).values()))
     datas = [linha["d"] for linha in linhas[1:]]
     saida: dict[str, list] = {"d": datas}
     for janela in janelas:

@@ -664,12 +664,56 @@ def blocos_analiticos(
     com_proventos = an.fechamentos_com_proventos(linhas, proventos)
     datas_diarias = [linha["d"] for linha in linhas]
 
-    # --- retorno total x preço, e yield TTM ao longo do tempo -------------
+    referencia = aux.get("ref") or {}
+    brent, cambio = aux.get("brent") or {}, aux.get("cambio") or {}
+    brent_brl = an.serie_em_reais(brent, cambio) if brent and cambio else {}
+
+    blocos["TR"], parte = _bloco_retorno_total(linhas, proventos)
+    resumo.update(parte)
+    if brent_brl:
+        blocos["BRENT"], parte = _bloco_brent(
+            fechamentos, com_proventos, datas_diarias, brent, cambio, brent_brl
+        )
+        resumo.update(parte)
+    pares, parte = _bloco_pares(fechamentos, datas_diarias, aux)
+    if pares:
+        blocos["PARES"] = pares
+        resumo.update(parte)
+    blocos["RISCO"], parte = _bloco_risco(linhas, proventos, com_proventos, referencia)
+    resumo.update(parte)
+    blocos["SESSAO"] = _bloco_sessao(linhas, proventos, com_proventos, referencia, brent_brl)
+    if referencia and brent_brl:
+        sessoes, parte = _bloco_triagem(linhas, proventos, com_proventos, referencia, brent_brl)
+        if sessoes is not None:
+            blocos["SESSOES"] = sessoes
+            resumo.update(parte)
+
+    # Quanto de cada série auxiliar a fonte de fato entregou, medido contra os
+    # pregões da PETR4 e **antes** de qualquer repetição de desenho. É o número
+    # que faltava: a degradação de 25/10/2026 passou sete semanas sem ser vista
+    # porque nada no payload dizia quanto do painel era dado e quanto era vazio.
+    resumo["cobertura_auxiliar"] = {
+        chave: cobertura_nas_datas(serie, datas_diarias)
+        for chave, serie in (
+            ("brent_brl", brent_brl),
+            ("adr", aux.get("adr") or {}),
+            ("on", aux.get("on") or {}),
+            ("ref", referencia),
+        )
+        if serie
+    }
+
+    resumo.update(an.posicao_na_faixa(linhas))
+    return blocos, resumo
+
+
+def _bloco_retorno_total(linhas: list[dict], proventos: dict[str, float]) -> tuple[dict, dict]:
+    """Retorno total contra preço, e o yield de 12 meses ao longo do tempo."""
     tr = an.indice_retorno_total(linhas, proventos)
     y = an.yield_ttm(linhas, proventos)
     d_tr, (preco, total) = amostra_semanal(tr["d"], tr["preco"], tr["total"])
     d_y, (yy,) = amostra_semanal(y["d"], y["y"])
-    blocos["TR"] = {"d": d_tr, "preco": preco, "total": total, "yd": d_y, "y": yy}
+    resumo: dict = {}
     if total and preco and preco[-1]:
         # Quanto do retorno acumulado veio de distribuição e não de preço.
         resumo["parcela_proventos_pct"] = (
@@ -681,90 +725,113 @@ def blocos_analiticos(
         resumo["div_yield_ttm_serie_ultimo"] = yy[-1]
         ordenado = sorted(v for v in yy if v is not None)
         resumo["div_yield_mediana_pct"] = ordenado[len(ordenado) // 2] if ordenado else None
+    return {"d": d_tr, "preco": preco, "total": total, "yd": d_y, "y": yy}, resumo
 
-    # --- Brent em reais: o driver de receita ------------------------------
-    brent, cambio = aux.get("brent") or {}, aux.get("cambio") or {}
-    brent_brl = an.serie_em_reais(brent, cambio) if brent and cambio else {}
-    if brent_brl:
-        idx_datas, (p_idx, b_idx) = amostra_semanal(
-            datas_diarias,
-            an.indice_base_100(fechamentos, datas_diarias),
-            an.indice_base_100(brent_brl, datas_diarias),
-        )
-        movel = an.estatisticas_moveis(com_proventos, brent_brl)
-        d_mov, (corr, beta) = amostra_semanal(movel["d"], movel["corr"], movel["beta"])
-        blocos["BRENT"] = {
-            "d": idx_datas,
-            "p": p_idx,
-            "b": b_idx,
-            "md": d_mov,
-            "corr": corr,
-            "beta": beta,
-            "symbol": SYMBOL_BRENT,
-            "cambio": SYMBOL_CAMBIO,
-            "janela": an.JANELA_MOVEL,
-        }
-        # Ancorado no último pregão da PETR4, não no último dia do Brent. Em
-        # 25/12/2026 a B3 estava fechada e o Brent não: só estes números
-        # mudaram, o data.js foi reescrito e o e-mail do pregão de 23/12 saiu
-        # de novo. De manhã, a barra mais nova do Brent ainda nem fechou.
-        comuns = set(brent) & set(cambio)
-        ultimo_dia = max((d for d in comuns if d <= datas_diarias[-1]), default=None)
-        if ultimo_dia:
-            resumo["brent_usd"] = round(brent[ultimo_dia], 2)
-            resumo["brent_brl"] = round(brent_brl[ultimo_dia], 2)
-            resumo["usdbrl"] = round(cambio[ultimo_dia], 4)
-            resumo["brent_data"] = ultimo_dia
-        validos_corr = [c for c in movel["corr"] if c is not None]
-        validos_beta = [b for b in movel["beta"] if b is not None]
-        if validos_corr:
-            resumo["corr_brent"] = validos_corr[-1]
-        if validos_beta:
-            resumo["beta_brent"] = validos_beta[-1]
 
-    # --- ON/PN e paridade do ADR ------------------------------------------
-    on, adr = aux.get("on") or {}, aux.get("adr") or {}
+def _bloco_brent(
+    fechamentos: dict[str, float],
+    com_proventos: dict[str, float],
+    datas_diarias: list[str],
+    brent: dict[str, float],
+    cambio: dict[str, float],
+    brent_brl: dict[str, float],
+) -> tuple[dict, dict]:
+    """Brent em reais, o driver de receita: nível, correlação e beta móveis."""
+    idx_datas, (p_idx, b_idx) = amostra_semanal(
+        datas_diarias,
+        an.indice_base_100(fechamentos, datas_diarias),
+        an.indice_base_100(brent_brl, datas_diarias),
+    )
+    movel = an.estatisticas_moveis(com_proventos, brent_brl)
+    d_mov, (corr, beta) = amostra_semanal(movel["d"], movel["corr"], movel["beta"])
+    bloco = {
+        "d": idx_datas,
+        "p": p_idx,
+        "b": b_idx,
+        "md": d_mov,
+        "corr": corr,
+        "beta": beta,
+        "symbol": SYMBOL_BRENT,
+        "cambio": SYMBOL_CAMBIO,
+        "janela": an.JANELA_MOVEL,
+    }
+    resumo: dict = {}
+    # Ancorado no último pregão da PETR4, não no último dia do Brent. Em
+    # 25/12/2026 a B3 estava fechada e o Brent não: só estes números
+    # mudaram, o data.js foi reescrito e o e-mail do pregão de 23/12 saiu
+    # de novo. De manhã, a barra mais nova do Brent ainda nem fechou.
+    comuns = set(brent) & set(cambio)
+    ultimo_dia = max((d for d in comuns if d <= datas_diarias[-1]), default=None)
+    if ultimo_dia:
+        resumo["brent_usd"] = round(brent[ultimo_dia], 2)
+        resumo["brent_brl"] = round(brent_brl[ultimo_dia], 2)
+        resumo["usdbrl"] = round(cambio[ultimo_dia], 4)
+        resumo["brent_data"] = ultimo_dia
+    validos_corr = [c for c in movel["corr"] if c is not None]
+    validos_beta = [b for b in movel["beta"] if b is not None]
+    if validos_corr:
+        resumo["corr_brent"] = validos_corr[-1]
+    if validos_beta:
+        resumo["beta_brent"] = validos_beta[-1]
+    return bloco, resumo
+
+
+def _bloco_pares(
+    fechamentos: dict[str, float], datas_diarias: list[str], aux: dict[str, dict[str, float]]
+) -> tuple[dict | None, dict]:
+    """ON/PN e paridade do ADR; ``None`` quando nenhuma das duas séries serve."""
+    on, adr, cambio = (aux.get(chave) or {} for chave in ("on", "adr", "cambio"))
     razao_ok = bool(adr and cambio) and an.confere_razao_do_adr(
         adr, cambio, fechamentos, ACOES_POR_ADR
     )
-    if on or razao_ok:
-        d_par, (on_pn, premio) = amostra_semanal(
-            datas_diarias,
-            an.razao_entre_series(on, fechamentos, datas_diarias)
-            if on
-            else [None] * len(datas_diarias),
-            an.paridade_adr(adr, cambio, fechamentos, ACOES_POR_ADR, datas_diarias)
-            if razao_ok
-            else [None] * len(datas_diarias),
-        )
-        blocos["PARES"] = {
-            "d": d_par,
-            "onpn": on_pn if on else None,
-            "adr": premio if razao_ok else None,
-            "on_symbol": SYMBOL_ON,
-            "adr_symbol": SYMBOL_ADR,
-            "acoes_por_adr": ACOES_POR_ADR,
-        }
-        atuais_onpn = [v for v in on_pn if v is not None]
-        if atuais_onpn:
-            resumo["on_pn"] = atuais_onpn[-1]
-            ordenado = sorted(atuais_onpn)
-            resumo["on_pn_mediana"] = ordenado[len(ordenado) // 2]
-        atuais_adr = [v for v in premio if v is not None]
-        if atuais_adr:
-            resumo["adr_premio_pct"] = atuais_adr[-1]
+    if not (on or razao_ok):
+        return None, {}
+    d_par, (on_pn, premio) = amostra_semanal(
+        datas_diarias,
+        an.razao_entre_series(on, fechamentos, datas_diarias)
+        if on
+        else [None] * len(datas_diarias),
+        an.paridade_adr(adr, cambio, fechamentos, ACOES_POR_ADR, datas_diarias)
+        if razao_ok
+        else [None] * len(datas_diarias),
+    )
+    bloco = {
+        "d": d_par,
+        "onpn": on_pn if on else None,
+        "adr": premio if razao_ok else None,
+        "on_symbol": SYMBOL_ON,
+        "adr_symbol": SYMBOL_ADR,
+        "acoes_por_adr": ACOES_POR_ADR,
+    }
+    resumo: dict = {}
+    atuais_onpn = [v for v in on_pn if v is not None]
+    if atuais_onpn:
+        resumo["on_pn"] = atuais_onpn[-1]
+        ordenado = sorted(atuais_onpn)
+        resumo["on_pn_mediana"] = ordenado[len(ordenado) // 2]
+    atuais_adr = [v for v in premio if v is not None]
+    if atuais_adr:
+        resumo["adr_premio_pct"] = atuais_adr[-1]
+    return bloco, resumo
 
-    # --- risco: volatilidade realizada, beta ao índice, faixa de 52 sem. ---
+
+def _bloco_risco(
+    linhas: list[dict],
+    proventos: dict[str, float],
+    com_proventos: dict[str, float],
+    referencia: dict[str, float],
+) -> tuple[dict, dict]:
+    """Volatilidade realizada em três janelas e, com o índice, correlação e beta."""
     vol = an.volatilidade_realizada(linhas, proventos=proventos)
     campos = [f"v{j}" for j in an.JANELAS_VOL]
     d_vol, series_vol = amostra_semanal(vol["d"], *(vol[c] for c in campos))
     risco: dict = {"d": d_vol, **dict(zip(campos, series_vol, strict=True))}
+    resumo: dict = {}
     for campo in campos:
         atuais = [v for v in vol[campo] if v is not None]
         if atuais:
             resumo[f"vol_{campo[1:]}d_pct"] = atuais[-1]
 
-    referencia = aux.get("ref") or {}
     if referencia:
         movel_ibov = an.estatisticas_moveis(com_proventos, referencia)
         d_mi, (corr_i, beta_i) = amostra_semanal(
@@ -774,9 +841,17 @@ def blocos_analiticos(
         validos = [b for b in movel_ibov["beta"] if b is not None]
         if validos:
             resumo["beta_ibov"] = validos[-1]
-    blocos["RISCO"] = risco
+    return risco, resumo
 
-    # --- o último pregão por dentro ---------------------------------------
+
+def _bloco_sessao(
+    linhas: list[dict],
+    proventos: dict[str, float],
+    com_proventos: dict[str, float],
+    referencia: dict[str, float],
+    brent_brl: dict[str, float],
+) -> dict:
+    """O último pregão por dentro."""
     sessao: dict = {
         "d": linhas[-1]["d"],
         "o": round(linhas[-1]["o"], 2),
@@ -797,59 +872,50 @@ def blocos_analiticos(
             sessao["atr_fatores"] = atribuicao
             sessao["ref_nome"] = NOME_REF
             sessao["commodity_nome"] = "Brent em reais"
-    blocos["SESSAO"] = sessao
+    return sessao
 
-    # --- triagem: os últimos pregões, cada um com o seu próprio resíduo ------
-    if referencia and brent_brl:
-        serie_atr = an.atribuicao_serie(
-            com_proventos, referencia, brent_brl, quantos=PREGOES_NA_TRIAGEM
-        )
-        if serie_atr:
-            por_data = {linha["d"]: i for i, linha in enumerate(linhas)}
-            sessoes = []
-            for atr in serie_atr:
-                k = por_data.get(atr["data"])
-                if k is None or k == 0:
-                    continue
-                anatomia = an.anatomia_do_pregao(linhas[: k + 1])
-                sessoes.append(
-                    {
-                        "d": atr["data"],
-                        "c": round(linhas[k]["c"], 2),
-                        "var": round((linhas[k]["c"] / linhas[k - 1]["c"] - 1) * 100, 2),
-                        "prov": round(proventos.get(atr["data"], 0.0), 4),
-                        "gap": anatomia.get("gap_pct"),
-                        "intra": anatomia.get("intradia_pct"),
-                        "vol": anatomia.get("vol_vs_mediana"),
-                        "res": atr["residuo_pct"],
-                        "z": atr["z_residuo"],
-                        "ref": atr["indice_ret_pct"],
-                        "com": atr["commodity_ret_pct"],
-                    }
-                )
-            blocos["SESSOES"] = sessoes
-            resumo["triagem_pregoes"] = len(sessoes)
-            resumo["triagem_idiossincraticos"] = sum(
-                1 for s in sessoes if s["z"] is not None and abs(s["z"]) >= 2
-            )
 
-    # Quanto de cada série auxiliar a fonte de fato entregou, medido contra os
-    # pregões da PETR4 e **antes** de qualquer repetição de desenho. É o número
-    # que faltava: a degradação de 25/10/2026 passou sete semanas sem ser vista
-    # porque nada no payload dizia quanto do painel era dado e quanto era vazio.
-    resumo["cobertura_auxiliar"] = {
-        chave: cobertura_nas_datas(serie, datas_diarias)
-        for chave, serie in (
-            ("brent_brl", brent_brl),
-            ("adr", aux.get("adr") or {}),
-            ("on", aux.get("on") or {}),
-            ("ref", referencia),
+def _bloco_triagem(
+    linhas: list[dict],
+    proventos: dict[str, float],
+    com_proventos: dict[str, float],
+    referencia: dict[str, float],
+    brent_brl: dict[str, float],
+) -> tuple[list[dict] | None, dict]:
+    """Os últimos pregões, cada um com o seu próprio resíduo; ``None`` sem atribuição."""
+    serie_atr = an.atribuicao_serie(
+        com_proventos, referencia, brent_brl, quantos=PREGOES_NA_TRIAGEM
+    )
+    if not serie_atr:
+        return None, {}
+    por_data = {linha["d"]: i for i, linha in enumerate(linhas)}
+    sessoes = []
+    for atr in serie_atr:
+        k = por_data.get(atr["data"])
+        if k is None or k == 0:
+            continue
+        anatomia = an.anatomia_do_pregao(linhas[: k + 1])
+        sessoes.append(
+            {
+                "d": atr["data"],
+                "c": round(linhas[k]["c"], 2),
+                "var": round((linhas[k]["c"] / linhas[k - 1]["c"] - 1) * 100, 2),
+                "prov": round(proventos.get(atr["data"], 0.0), 4),
+                "gap": anatomia.get("gap_pct"),
+                "intra": anatomia.get("intradia_pct"),
+                "vol": anatomia.get("vol_vs_mediana"),
+                "res": atr["residuo_pct"],
+                "z": atr["z_residuo"],
+                "ref": atr["indice_ret_pct"],
+                "com": atr["commodity_ret_pct"],
+            }
         )
-        if serie
+    return sessoes, {
+        "triagem_pregoes": len(sessoes),
+        "triagem_idiossincraticos": sum(
+            1 for s in sessoes if s["z"] is not None and abs(s["z"]) >= 2
+        ),
     }
-
-    resumo.update(an.posicao_na_faixa(linhas))
-    return blocos, resumo
 
 
 def monta_payload(

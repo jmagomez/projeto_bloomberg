@@ -990,19 +990,8 @@ def dentro_da_janela(agora: datetime | None = None) -> bool:
     return piso <= segundos <= teto
 
 
-def main() -> int:
-    try:
-        linhas, proventos, estado, avisos = busca_serie_diaria(SYMBOL, PERIOD1)
-    except DadosDesatualizadosError as exc:
-        print(f"[update] ERRO: {exc}", file=sys.stderr)
-        return 2
-    except ErroTransitorio as exc:
-        print(f"[update] ERRO: {exc}", file=sys.stderr)
-        return 3
-
-    for aviso in avisos:
-        print(f"[update] aviso: {aviso}")
-
+def trava_do_dia(linhas: list[dict], estado: dict) -> int | None:
+    """Bolsa operando ou pregão ainda não consolidado: código de saída, ou None para seguir."""
     # A rotina só publica com o dia encerrado. O cron pede isso; esta trava é
     # que garante, porque o horário do disparo não está sob o nosso controle: a
     # fila do GitHub Actions já atrasou rodada em horas, e um disparo manual
@@ -1049,11 +1038,11 @@ def main() -> int:
             f"[update] aviso: o pregão de {linhas[-1]['d']} pode não estar consolidado, "
             f"mas {VAR_FORCAR} foi definida — publicando mesmo assim."
         )
+    return None
 
-    anterior = le_payload_atual(OUT)
-    publicado = (anterior or {}).get("stats", {}).get("last_date", "")
-    pendente = estado.get("pendente")
 
+def trava_da_fonte(linhas: list[dict], publicado: str, pendente: str | None) -> int | None:
+    """Pregão que a fonte anunciou e não entregou: código de saída, ou None para seguir."""
     # Pregão pendente na fonte. Quatro desfechos possíveis, e só um é falha.
     situacao = situacao_da_coleta(linhas[-1]["d"], publicado, pendente, data_de_hoje_na_b3())
     if situacao == "em_dia":
@@ -1079,7 +1068,11 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
+    return None
 
+
+def trava_da_janela() -> int | None:
+    """Fora do horário de publicação: código de saída, ou None para seguir."""
     # Terceira trava: que horas são aqui. Vem depois das checagens de fonte, de
     # propósito — fonte devendo pregão continua virando aviso ou código 2 na
     # tentativa final, mesmo que ela chegue fora de hora, porque calar o alarme
@@ -1102,7 +1095,11 @@ def main() -> int:
             f"[update] aviso: fora da janela de publicação, mas {VAR_FORCAR} foi "
             "definida — publicando mesmo assim."
         )
+    return None
 
+
+def coleta_auxiliares() -> dict[str, dict[str, float]]:
+    """Séries de comparação e dos painéis setoriais. A que falhar só tira o seu painel."""
     referencia = busca_fechamentos(SYMBOL_REF, PERIOD1)
     if not referencia:
         print(f"[update] aviso: sem dados de {SYMBOL_REF}; painel de comparação sai do data.js")
@@ -1122,7 +1119,11 @@ def main() -> int:
             print(
                 f"[update] aviso: sem dados de {simbolo}; o painel que depende dele sai do data.js"
             )
+    return auxiliares
 
+
+def coleta_manchetes() -> list[dict]:
+    """Acervo de manchetes já com as de hoje, gravado em disco."""
     # Manchetes: acumuladas em arquivo porque o endpoint de busca só devolve as
     # recentes. Falha de rede aqui não impede nada — o acervo já gravado segue
     # sendo publicado.
@@ -1135,36 +1136,13 @@ def main() -> int:
     if acervo:
         nt.grava_arquivo(ARQUIVO_NOTICIAS, acervo)
     print(f"[update] manchetes: {antes} no acervo, {len(acervo)} depois da coleta")
+    return acervo
 
-    manchetes = nt.por_pregao(acervo, [linha["d"] for linha in linhas])
-    payload = monta_payload(linhas, proventos, referencia, pendente, auxiliares, manchetes)
 
-    try:
-        confere_precos_possiveis(payload)
-        confere_sem_regressao(payload["stats"], anterior)
-    except DadosDesatualizadosError as exc:
-        print(f"[update] ERRO: {exc}", file=sys.stderr)
-        return 2
-
-    # Painel auxiliar rarefeito é aviso, não falha — e sai do payload antes da
-    # comparação de conteúdo, para que suprimi-lo conte como mudança e o
-    # dashboard deixe de exibir o painel na mesma rodada.
-    for aviso in suprime_paineis_rarefeitos(payload, anterior):
-        print(aviso)
-
-    # Idempotência: se o payload novo diz exatamente o mesmo que o publicado,
-    # reescrever o arquivo só trocaria o carimbo de hora — e isso viraria um
-    # commit e um e-mail sem nenhum número novo dentro.
-    if mesmo_conteudo(payload, anterior):
-        print(
-            f"::notice::Nada mudou desde a última publicação (pregão de "
-            f"{payload['stats']['last_date']}). O data.js não foi reescrito."
-        )
-        return 0
-
-    OUT.write_text(PREFIXO + json.dumps(payload, ensure_ascii=False) + ";\n", encoding="utf-8")
-
+def anuncia_publicacao(payload: dict, linhas: list[dict], estado: dict) -> None:
+    """Log e anotações do Actions depois de o data.js ser escrito."""
     s = payload["stats"]
+    pendente = estado.get("pendente")
     if pendente:
         print(
             f"::warning::Publicado até {s['last_date']}, mas a fonte informa que o pregão "
@@ -1190,6 +1168,62 @@ def main() -> int:
         f"proventos no período R$ {s['total_dividends']:.2f}/ação | "
         f"retorno total {s['ret_annual_pct']:+.2f}% a.a. | data.js atualizado"
     )
+
+
+def main() -> int:
+    try:
+        linhas, proventos, estado, avisos = busca_serie_diaria(SYMBOL, PERIOD1)
+    except DadosDesatualizadosError as exc:
+        print(f"[update] ERRO: {exc}", file=sys.stderr)
+        return 2
+    except ErroTransitorio as exc:
+        print(f"[update] ERRO: {exc}", file=sys.stderr)
+        return 3
+
+    for aviso in avisos:
+        print(f"[update] aviso: {aviso}")
+
+    if (codigo := trava_do_dia(linhas, estado)) is not None:
+        return codigo
+
+    anterior = le_payload_atual(OUT)
+    publicado = (anterior or {}).get("stats", {}).get("last_date", "")
+    pendente = estado.get("pendente")
+    if (codigo := trava_da_fonte(linhas, publicado, pendente)) is not None:
+        return codigo
+    if (codigo := trava_da_janela()) is not None:
+        return codigo
+
+    auxiliares = coleta_auxiliares()
+    acervo = coleta_manchetes()
+    manchetes = nt.por_pregao(acervo, [linha["d"] for linha in linhas])
+    payload = monta_payload(linhas, proventos, auxiliares["ref"], pendente, auxiliares, manchetes)
+
+    try:
+        confere_precos_possiveis(payload)
+        confere_sem_regressao(payload["stats"], anterior)
+    except DadosDesatualizadosError as exc:
+        print(f"[update] ERRO: {exc}", file=sys.stderr)
+        return 2
+
+    # Painel auxiliar rarefeito é aviso, não falha — e sai do payload antes da
+    # comparação de conteúdo, para que suprimi-lo conte como mudança e o
+    # dashboard deixe de exibir o painel na mesma rodada.
+    for aviso in suprime_paineis_rarefeitos(payload, anterior):
+        print(aviso)
+
+    # Idempotência: se o payload novo diz exatamente o mesmo que o publicado,
+    # reescrever o arquivo só trocaria o carimbo de hora — e isso viraria um
+    # commit e um e-mail sem nenhum número novo dentro.
+    if mesmo_conteudo(payload, anterior):
+        print(
+            f"::notice::Nada mudou desde a última publicação (pregão de "
+            f"{payload['stats']['last_date']}). O data.js não foi reescrito."
+        )
+        return 0
+
+    OUT.write_text(PREFIXO + json.dumps(payload, ensure_ascii=False) + ";\n", encoding="utf-8")
+    anuncia_publicacao(payload, linhas, estado)
     return 0
 
 

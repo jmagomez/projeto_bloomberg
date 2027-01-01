@@ -1360,9 +1360,9 @@ if (RISCO && RISCO.md && RISCO.md.length) {
     if (g + i > 0.01) {
       const fatia = Math.round(g / (g + i) * 100);
       partes.push(fatia >= 65
-        ? `O movimento veio majoritariamente do gap (${fatia}% da amplitude do dia): a informação que o produziu já estava no preço na abertura, ou seja, chegou com o mercado fechado.`
+        ? `O movimento veio majoritariamente do gap (${fatia}% da soma do gap com o intradiário): a informação que o produziu já estava no preço na abertura, ou seja, chegou com o mercado fechado.`
         : fatia <= 35
-        ? `O movimento se formou durante o pregão (${100 - fatia}% da amplitude veio do intradiário), não no gap de abertura — padrão de fluxo construído ao longo da sessão, não de notícia da véspera.`
+        ? `O movimento se formou durante o pregão (${100 - fatia}% da soma do gap com o intradiário), não no gap de abertura — padrão de fluxo construído ao longo da sessão, não de notícia da véspera.`
         : `Gap e intradiário dividem o dia em proporções parecidas (${fatia}% / ${100 - fatia}%).`);
     }
   }

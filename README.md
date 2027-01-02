@@ -560,7 +560,7 @@ manchete nova para um pregão fora da janela publicada versiona o
 
 ```bash
 pip install -r requirements-dev.txt
-pytest        # 230 testes, nenhum acessa a rede
+pytest        # nenhum acessa a rede
 ruff check .
 ```
 
